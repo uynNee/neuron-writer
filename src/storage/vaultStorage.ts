@@ -1,0 +1,271 @@
+import type { NoteFile, WritingFlow } from '../types/vault';
+import { createNoteObject } from '../core/vaultIndexer';
+import { createTranslator, DEFAULT_LOCALE } from '../i18n/messages';
+import type { Locale } from '../i18n/messages';
+
+type FolderSelectionError = 'notReady' | 'empty' | 'absolute' | 'unavailable' | 'unsaved';
+export type FolderSelectionResult =
+  | { ok: true; vaultPath: string }
+  | { ok: false; error: FolderSelectionError };
+
+interface DesktopBridge {
+  isDesktop: boolean;
+  getInfo: () => Promise<{ vaultPath: string; hasCompletedOnboarding: boolean }>;
+  completeOnboarding: () => Promise<{ vaultPath: string; hasCompletedOnboarding: boolean }>;
+  pickFolder: (title: string) => Promise<{ vaultPath: string; hasCompletedOnboarding: boolean } | null>;
+  setFolderPath: (
+    customPath: string
+  ) => Promise<FolderSelectionResult>;
+  loadNotes: () => Promise<
+    Array<{ filename: string; title: string; content: string; updatedAt: number }>
+  >;
+  saveNote: (filename: string, content: string, vaultPath?: string) => Promise<boolean>;
+  deleteNote: (filename: string) => Promise<boolean>;
+  trashNote: (filename: string) => Promise<boolean>;
+  openFolder: () => Promise<boolean>;
+  pickFontFolder: (title: string) => Promise<string | null>;
+  scanFonts: (folder: string) => Promise<{ ok: boolean; fonts: FontFileInfo[] }>;
+  readFont: (file: string) => Promise<ArrayBuffer>;
+  saveAttachment: (name: string, data: ArrayBuffer) => Promise<string>;
+  readAttachment: (relPath: string) => Promise<ArrayBuffer>;
+  setTitleBarColors: (color: string, symbolColor: string) => Promise<void>;
+  setZoom: (factor: number) => Promise<void>;
+  confirmDelete: (message: string, buttons: [string, string]) => Promise<boolean>;
+}
+
+/** A font file found in the user's fonts folder (see `fonts:scan` in electron/main.cjs). */
+export interface FontFileInfo {
+  file: string;
+  family: string;
+  weight: number;
+  italic: boolean;
+  variable: boolean;
+}
+
+declare global {
+  interface Window {
+    neuronDesktop?: DesktopBridge;
+  }
+}
+
+export interface VaultBackend {
+  isDesktop: boolean;
+  vaultPath: string;
+  hasCompletedOnboarding: boolean;
+  completeOnboarding: () => Promise<void>;
+  pickFolder: (title: string) => Promise<string | null>;
+  setFolderPath: (
+    customPath: string
+  ) => Promise<FolderSelectionResult>;
+  loadAllNotes: () => Promise<NoteFile[]>;
+  /**
+   * Writes a note. Pass `vaultPath` to pin the write to that notes folder:
+   * the desktop backend refuses it if the current folder is different.
+   */
+  saveNote: (note: NoteFile, vaultPath?: string) => Promise<void>;
+  /** Removes a file for good (used when a rename has already written the new file). */
+  deleteNote: (filename: string) => Promise<void>;
+  /** Deletes a note the way the user expects: into the Recycle Bin when on desktop. */
+  trashNote: (filename: string) => Promise<void>;
+  /** Opens the notes folder in File Explorer. Desktop only. */
+  openFolder?: () => Promise<void>;
+  /** Stores an image next to the notes; returns the Markdown path (attachments/name.png). */
+  saveAttachment: (name: string, data: ArrayBuffer) => Promise<string>;
+  /** A URL the page can show for an attachment path, or null when it cannot be read. */
+  attachmentUrl: (relPath: string) => Promise<string | null>;
+}
+
+const LOCAL_NOTES_KEY = 'neuron_writer_v2_notes';
+const LOCAL_ONBOARD_KEY = 'neuron_writer_v2_onboarded';
+const LOCAL_ATTACHMENTS_KEY = 'neuron_writer_v2_attachments';
+
+const MIME_BY_EXT: Record<string, string> = {
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  gif: 'image/gif',
+  webp: 'image/webp',
+  svg: 'image/svg+xml',
+  bmp: 'image/bmp'
+};
+
+const attachmentUrlCache = new Map<string, string>();
+
+function mimeOf(path: string): string {
+  return MIME_BY_EXT[path.split('.').pop()?.toLowerCase() ?? ''] ?? 'application/octet-stream';
+}
+
+export function createStarterNote(title: string, flow: WritingFlow, locale: Locale = DEFAULT_LOCALE): NoteFile {
+  const { t } = createTranslator(locale);
+  return createNoteObject(title.trim().replace(/\.md$/i, '') || t('common.untitled'), '', {
+    flow,
+    speakers: flow === 'dialogue' ? [t('dialogue.speakerA'), t('dialogue.speakerB')] : []
+  });
+}
+
+export function getQuickStartNote(locale: Locale = DEFAULT_LOCALE): NoteFile {
+  const { t } = createTranslator(locale);
+  return createNoteObject(t('guide.title'), t('guide.body'), { flow: 'context' });
+}
+
+export async function createVaultBackend(): Promise<VaultBackend> {
+  if (typeof window !== 'undefined' && window.neuronDesktop?.isDesktop) {
+    const desktop = window.neuronDesktop;
+    const info = await desktop.getInfo();
+
+    const desktopBackend: VaultBackend = {
+      isDesktop: true,
+      vaultPath: info.vaultPath,
+      hasCompletedOnboarding: info.hasCompletedOnboarding,
+      async completeOnboarding() {
+        await desktop.completeOnboarding();
+        desktopBackend.hasCompletedOnboarding = true;
+      },
+      async pickFolder(title: string) {
+        const res = await desktop.pickFolder(title);
+        if (!res) return null;
+        desktopBackend.vaultPath = res.vaultPath;
+        return res.vaultPath;
+      },
+      async setFolderPath(customPath: string) {
+        const res = await desktop.setFolderPath(customPath);
+        if (res.ok && res.vaultPath) {
+          desktopBackend.vaultPath = res.vaultPath;
+        }
+        return res;
+      },
+      async loadAllNotes() {
+        const rawFiles = await desktop.loadNotes();
+        return rawFiles.map((f) =>
+          createNoteObject(f.title, f.content, undefined, f.updatedAt)
+        );
+      },
+      async saveNote(note: NoteFile, vaultPath?: string) {
+        await desktop.saveNote(note.filename, note.content, vaultPath);
+      },
+      async deleteNote(filename: string) {
+        await desktop.deleteNote(filename);
+      },
+      async trashNote(filename: string) {
+        await desktop.trashNote(filename);
+      },
+      async openFolder() {
+        await desktop.openFolder();
+      },
+      async saveAttachment(name: string, data: ArrayBuffer) {
+        return desktop.saveAttachment(name, data);
+      },
+      async attachmentUrl(relPath: string) {
+        const key = `${desktopBackend.vaultPath}|${relPath}`;
+        const cached = attachmentUrlCache.get(key);
+        if (cached) return cached;
+        try {
+          const data = await desktop.readAttachment(relPath);
+          const url = URL.createObjectURL(new Blob([data], { type: mimeOf(relPath) }));
+          attachmentUrlCache.set(key, url);
+          return url;
+        } catch {
+          return null;
+        }
+      }
+    };
+    return desktopBackend;
+  }
+
+  // Fallback offline storage (LocalStorage) when running in unit tests or standalone preview
+  const hasOnboarded = localStorage.getItem(LOCAL_ONBOARD_KEY) === 'true';
+
+  const localBackend: VaultBackend = {
+    isDesktop: false,
+    vaultPath: 'Local Offline Vault',
+    hasCompletedOnboarding: hasOnboarded,
+    async completeOnboarding() {
+      localStorage.setItem(LOCAL_ONBOARD_KEY, 'true');
+      localBackend.hasCompletedOnboarding = true;
+    },
+    async pickFolder() {
+      return localBackend.vaultPath;
+    },
+    async setFolderPath(customPath: string) {
+      const trimmed = customPath.trim();
+      if (!trimmed) return { ok: false, error: 'empty' };
+      localBackend.vaultPath = trimmed;
+      return { ok: true, vaultPath: trimmed };
+    },
+    async loadAllNotes() {
+      try {
+        const raw = localStorage.getItem(LOCAL_NOTES_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw) as Array<{
+            title: string;
+            content: string;
+            updatedAt: number;
+          }>;
+          return parsed.map((item) =>
+            createNoteObject(item.title, item.content, undefined, item.updatedAt)
+          );
+        }
+      } catch {
+        // ignore
+      }
+      return [];
+    },
+    async saveNote(note: NoteFile) {
+      const current = await localBackend.loadAllNotes();
+      const idx = current.findIndex(
+        (n) => n.filename.toLowerCase() === note.filename.toLowerCase()
+      );
+      if (idx >= 0) current[idx] = note;
+      else current.unshift(note);
+
+      localStorage.setItem(
+        LOCAL_NOTES_KEY,
+        JSON.stringify(
+          current.map((n) => ({
+            title: n.title,
+            content: n.content,
+            updatedAt: n.updatedAt
+          }))
+        )
+      );
+    },
+    async deleteNote(filename: string) {
+      const current = await localBackend.loadAllNotes();
+      const filtered = current.filter(
+        (n) => n.filename.toLowerCase() !== filename.toLowerCase()
+      );
+      localStorage.setItem(
+        LOCAL_NOTES_KEY,
+        JSON.stringify(
+          filtered.map((n) => ({
+            title: n.title,
+            content: n.content,
+            updatedAt: n.updatedAt
+          }))
+        )
+      );
+    },
+    async trashNote(filename: string) {
+      await localBackend.deleteNote(filename);
+    },
+    // In the browser preview, images are kept as data URLs in local storage.
+    async saveAttachment(name: string, data: ArrayBuffer) {
+      const store = JSON.parse(localStorage.getItem(LOCAL_ATTACHMENTS_KEY) || '{}') as Record<string, string>;
+      const ext = name.includes('.') ? name.slice(name.lastIndexOf('.')) : '.png';
+      const stem = name.slice(0, name.length - ext.length).replace(/[\\/:*?"<>|]/g, '-') || 'image';
+      let rel = `attachments/${stem}${ext}`;
+      for (let n = 2; store[rel]; n++) rel = `attachments/${stem}-${n}${ext}`;
+      const bytes = new Uint8Array(data);
+      let binary = '';
+      for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+      store[rel] = `data:${mimeOf(rel)};base64,${btoa(binary)}`;
+      localStorage.setItem(LOCAL_ATTACHMENTS_KEY, JSON.stringify(store));
+      return rel;
+    },
+    async attachmentUrl(relPath: string) {
+      const store = JSON.parse(localStorage.getItem(LOCAL_ATTACHMENTS_KEY) || '{}') as Record<string, string>;
+      return store[relPath] ?? null;
+    }
+  };
+  return localBackend;
+}
