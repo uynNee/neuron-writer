@@ -1,0 +1,122 @@
+Neuron Writer — Proprietary Software License
+Copyright © 2026 uynNee. All Rights Reserved.
+
+Tiếng Việt ở phía dưới. / Vietnamese version below.
+
+==========================================================================
+ENGLISH
+==========================================================================
+
+1. Ownership
+Neuron Writer ("the Software"), including its source code, compiled code,
+design, icons and documentation, is owned by uynNee and is protected by
+copyright law. The Software is licensed, not sold. Publishing the source code
+does not place it in the public domain or under an open-source license.
+
+2. What you may do
+Subject to this license, you may, free of charge:
+  a) download, install and use the Software on any number of your own devices,
+     for personal or work purposes;
+  b) make backup copies of the unmodified installer or archive for your own use.
+
+3. Your content
+Everything you write or create with the Software (notes, documents, images
+and other data) belongs to you. The author claims no rights over it. The
+Software stores your content as local files on your device.
+
+4. What you may not do
+Unless the author gives you prior written permission, you may not:
+  a) copy, modify, adapt, translate or create derivative works of the
+     Software or any part of its source code;
+  b) decompile, disassemble, reverse engineer, or extract the source code or
+     resources of the Software, except to the extent applicable law expressly
+     permits this despite this restriction;
+  c) sell, rent, lease, sublicense, repackage, rebrand, or distribute the
+     Software, in whole or in part, whether for payment or not, including as
+     part of another product or service;
+  d) remove, hide or alter any copyright notice, license text or attribution
+     of the author.
+
+5. Third-party components
+The Software includes third-party components (such as Electron, Chromium,
+React and CodeMirror) that are licensed under their own terms. Those license
+files are included with the Software and take precedence for those
+components. Nothing in this license limits your rights under them.
+
+6. No warranty
+The Software is provided "as is", without warranty of any kind, express or
+implied, including warranties of merchantability, fitness for a particular
+purpose and non-infringement. Keep your own backups of important content.
+
+7. Limitation of liability
+To the maximum extent permitted by law, the author is not liable for any
+damages, including loss of data or profits, arising from the use of or
+inability to use the Software.
+
+8. Termination
+This license ends automatically if you break any of its terms. You must then
+stop using the Software and delete all copies of it. Your content remains
+yours.
+
+9. Contact
+Permission requests: https://github.com/uynNee/neuron-writer
+
+==========================================================================
+TIẾNG VIỆT
+==========================================================================
+
+1. Quyền sở hữu
+Neuron Writer ("Phần mềm"), bao gồm mã nguồn, mã đã biên dịch, thiết kế,
+biểu tượng và tài liệu, thuộc sở hữu của uynNee và được pháp luật về quyền
+tác giả bảo hộ. Phần mềm được cấp phép sử dụng, không phải được bán. Việc
+công khai mã nguồn không có nghĩa là Phần mềm thuộc phạm vi công cộng hay
+được cấp phép mã nguồn mở.
+
+2. Những việc bạn được làm
+Theo các điều khoản của giấy phép này, bạn được miễn phí:
+  a) tải về, cài đặt và sử dụng Phần mềm trên bất kỳ thiết bị nào của mình,
+     cho mục đích cá nhân hoặc công việc;
+  b) lưu bản sao dự phòng của bộ cài hoặc tệp nén nguyên vẹn để tự dùng.
+
+3. Nội dung của bạn
+Mọi thứ bạn viết hoặc tạo bằng Phần mềm (ghi chú, văn bản, hình ảnh và dữ
+liệu khác) thuộc về bạn. Tác giả không đòi bất kỳ quyền nào với nội dung đó.
+Phần mềm lưu nội dung của bạn thành tệp trên chính thiết bị của bạn.
+
+4. Những việc bạn không được làm
+Trừ khi được tác giả cho phép trước bằng văn bản, bạn không được:
+  a) sao chép, chỉnh sửa, phóng tác, dịch hoặc tạo sản phẩm phái sinh từ
+     Phần mềm hay bất kỳ phần nào của mã nguồn;
+  b) dịch ngược, tháo rời, phân tích ngược hoặc tách mã nguồn, tài nguyên
+     của Phần mềm, trừ khi pháp luật hiện hành cho phép rõ ràng bất chấp
+     hạn chế này;
+  c) bán, cho thuê, cấp phép lại, đóng gói lại, gắn thương hiệu khác hoặc
+     phân phối Phần mềm, toàn bộ hay một phần, có thu phí hay không, kể cả
+     khi đưa vào sản phẩm hoặc dịch vụ khác;
+  d) xóa, che giấu hoặc sửa đổi thông báo bản quyền, nội dung giấy phép hay
+     thông tin ghi nhận tác giả.
+
+5. Thành phần của bên thứ ba
+Phần mềm có các thành phần của bên thứ ba (như Electron, Chromium, React và
+CodeMirror) được cấp phép theo điều khoản riêng. Các tệp giấy phép đó đi kèm
+Phần mềm và được ưu tiên áp dụng cho chính các thành phần ấy. Giấy phép này
+không hạn chế quyền của bạn theo các giấy phép đó.
+
+6. Không bảo đảm
+Phần mềm được cung cấp "nguyên trạng", không kèm bất kỳ bảo đảm nào, dù rõ
+ràng hay ngụ ý, bao gồm bảo đảm về khả năng thương mại, sự phù hợp cho một
+mục đích cụ thể và việc không vi phạm quyền. Hãy tự sao lưu nội dung quan
+trọng của bạn.
+
+7. Giới hạn trách nhiệm
+Trong phạm vi tối đa pháp luật cho phép, tác giả không chịu trách nhiệm cho
+bất kỳ thiệt hại nào, kể cả mất dữ liệu hay lợi nhuận, phát sinh từ việc sử
+dụng hoặc không thể sử dụng Phần mềm.
+
+8. Chấm dứt
+Giấy phép này tự động chấm dứt nếu bạn vi phạm bất kỳ điều khoản nào. Khi đó
+bạn phải ngừng sử dụng và xóa mọi bản sao của Phần mềm. Nội dung của bạn vẫn
+thuộc về bạn.
+
+9. Liên hệ
+Xin phép sử dụng ngoài phạm vi trên: https://github.com/uynNee/neuron-writer

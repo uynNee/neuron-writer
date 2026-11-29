@@ -2,6 +2,7 @@ import type { NoteFile, WritingFlow } from '../types/vault';
 import { createNoteObject } from '../core/vaultIndexer';
 import { createTranslator, DEFAULT_LOCALE } from '../i18n/messages';
 import type { Locale } from '../i18n/messages';
+import type { LatestRelease } from '../../electron/updateCheck.cjs';
 
 type FolderSelectionError = 'notReady' | 'empty' | 'absolute' | 'unavailable' | 'unsaved';
 export type FolderSelectionResult =
@@ -31,7 +32,28 @@ interface DesktopBridge {
   setTitleBarColors: (color: string, symbolColor: string) => Promise<void>;
   setZoom: (factor: number) => Promise<void>;
   confirmDelete: (message: string, buttons: [string, string]) => Promise<boolean>;
+  getAppInfo: () => Promise<AppInfo>;
+  checkForUpdate: () => Promise<UpdateCheckResult>;
+  downloadUpdate: () => Promise<UpdateActionResult>;
+  cancelUpdateDownload: () => Promise<void>;
+  installUpdate: (locale: Locale) => Promise<UpdateActionResult>;
+  openReleasePage: (which: 'page' | 'zip') => Promise<void>;
+  onUpdateProgress: (listener: (progress: { received: number; total: number }) => void) => () => void;
 }
+
+/** See `app:getInfo` and `update:*` in electron/main.cjs. */
+export interface AppInfo {
+  version: string;
+  installKind: 'installed' | 'portable' | 'dev';
+}
+
+export type UpdateCheckResult =
+  | Exclude<LatestRelease, { status: 'error' }>
+  | { status: 'error'; error: 'invalid' | 'notFound' | 'server' | 'network' };
+
+export type UpdateActionResult =
+  | { ok: true }
+  | { ok: false; error: 'notAvailable' | 'busy' | 'checksum' | 'cancelled' | 'network' | 'notInstalled' | 'launch' };
 
 /** A font file found in the user's fonts folder (see `fonts:scan` in electron/main.cjs). */
 export interface FontFileInfo {

@@ -3228,3 +3228,97 @@ button:disabled {
 .nw-btn-primary {
   color: var(--on-accent);
 }
+
+/* ---- Settings → About & updates ------------------------------------------------------- */
+.nw-about-name {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px;
+  color: var(--text-primary);
+  font-size: var(--fs-sm);
+}
+
+.nw-about-name span {
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.nw-about-status:empty {
+  display: none;
+}
+
+.nw-update-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+
+.nw-update-card h4 {
+  margin: 0;
+  font-size: var(--fs-xs);
+  font-weight: 650;
+  color: var(--text-primary);
+}
+
+.nw-update-notes {
+  max-height: 160px;
+  overflow-y: auto;
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-sidebar);
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.nw-update-progress-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.nw-update-progress {
+  flex: 1 1 160px;
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-pill);
+  overflow: hidden;
+}
+
+.nw-update-progress span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  transition: width 0.15s linear;
+}
+
+.nw-update-progress-row .nw-setting-help {
+  font-variant-numeric: tabular-nums;
+}
+
+.nw-license-text {
+  max-height: 260px;
+  margin: 0;
+  overflow: auto;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-sidebar);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.nw-update-notes:focus-visible,
+.nw-license-text:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 2px;
+}

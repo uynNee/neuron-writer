@@ -1334,6 +1334,12 @@ export function App() {
             }))
           }
           initialSection={settingsSection === 'folder' ? 'folder' : undefined}
+          onBeforeUpdate={async () => {
+            const queue = saveQueueRef.current;
+            if (!queue) return true;
+            await queue.flushAll();
+            return !queue.hasFailures;
+          }}
         />
       )}
 

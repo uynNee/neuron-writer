@@ -1,7 +1,10 @@
-const { app, BrowserWindow, Menu, ipcMain, dialog, shell } = require('electron');
+const { app, BrowserWindow, Menu, ipcMain, dialog, shell, net } = require('electron');
 const path = require('path');
 const fs = require('fs/promises');
 const fsSync = require('fs');
+const crypto = require('crypto');
+const { spawn } = require('child_process');
+const { RELEASES_API, RELEASES_PAGE, isGitHubUrl, readLatestRelease } = require('./updateCheck.cjs');
 
 let mainWindow = null;
 
@@ -343,12 +346,171 @@ app.whenReady().then(() => {
     if (mainWindow && f >= 0.5 && f <= 2) mainWindow.webContents.setZoomFactor(f);
   });
 
+  registerUpdateHandlers();
   createWindow();
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
 });
+
+// ---- About & updates (Settings) -----------------------------------------------------------
+// Offline-first: nothing here runs until the user clicks "Check for updates". The renderer
+// never passes URLs or paths in; main keeps the last checked release and only downloads,
+// opens or runs files from it.
+
+const UPDATE_TIMEOUT_MS = 20000;
+let latestRelease = null;
+let downloadedInstaller = null;
+let activeDownload = null;
+
+/** How this copy runs: 'installed' (has the uninstaller beside it), 'portable' or 'dev'. */
+function getInstallKind() {
+  if (!app.isPackaged) return 'dev';
+  const dir = path.dirname(process.execPath);
+  return fsSync.existsSync(path.join(dir, 'unins000.exe')) ? 'installed' : 'portable';
+}
+
+function fetchWithTimeout(url, options = {}, timeoutMs = UPDATE_TIMEOUT_MS) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const outer = options.signal;
+  if (outer) outer.addEventListener('abort', () => controller.abort(), { once: true });
+  return net
+    .fetch(url, {
+      ...options,
+      signal: controller.signal,
+      headers: { 'User-Agent': `NeuronWriter/${app.getVersion()}`, ...(options.headers || {}) }
+    })
+    .finally(() => clearTimeout(timer));
+}
+
+function updateDownloadDir() {
+  return path.join(app.getPath('temp'), 'neuron-writer-update');
+}
+
+function registerUpdateHandlers() {
+  // An installer downloaded by an earlier "Update now" is no longer needed once the app runs again.
+  fs.rm(updateDownloadDir(), { recursive: true, force: true }).catch(() => {});
+
+  ipcMain.handle('app:getInfo', () => ({
+    version: app.getVersion(),
+    installKind: getInstallKind()
+  }));
+
+  ipcMain.handle('update:check', async () => {
+    latestRelease = null;
+    try {
+      const response = await fetchWithTimeout(RELEASES_API, {
+        headers: { Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' },
+        cache: 'no-store'
+      });
+      if (!response.ok) return { status: 'error', error: response.status === 404 ? 'notFound' : 'server' };
+      const result = readLatestRelease(await response.json(), app.getVersion());
+      if (result.status === 'available') latestRelease = result;
+      return result;
+    } catch {
+      return { status: 'error', error: 'network' };
+    }
+  });
+
+  ipcMain.handle('update:download', async (event) => {
+    const asset = latestRelease?.setup;
+    if (!asset) return { ok: false, error: 'notAvailable' };
+    if (activeDownload) return { ok: false, error: 'busy' };
+    const dir = updateDownloadDir();
+    const target = path.join(dir, path.basename(asset.name));
+    const partial = `${target}.part`;
+    const controller = new AbortController();
+    activeDownload = controller;
+    downloadedInstaller = null;
+    try {
+      await fs.mkdir(dir, { recursive: true });
+      // The whole download may take a while on a slow line; the timeout only guards the start.
+      const response = await fetchWithTimeout(asset.url, { signal: controller.signal, cache: 'no-store' }, 60000);
+      if (!response.ok || !response.body || !isGitHubUrl(response.url || asset.url)) {
+        throw new Error('network');
+      }
+      const total = Number(response.headers.get('content-length')) || asset.size || 0;
+      const hash = crypto.createHash('sha256');
+      const out = fsSync.createWriteStream(partial);
+      const reader = response.body.getReader();
+      let received = 0;
+      let lastSent = 0;
+      try {
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          const chunk = Buffer.from(value);
+          hash.update(chunk);
+          if (!out.write(chunk)) await new Promise((resolve) => out.once('drain', resolve));
+          received += chunk.length;
+          const now = Date.now();
+          if (now - lastSent > 120 && !event.sender.isDestroyed()) {
+            lastSent = now;
+            event.sender.send('update:progress', { received, total });
+          }
+        }
+      } finally {
+        await new Promise((resolve) => out.end(resolve));
+      }
+      if (!event.sender.isDestroyed()) event.sender.send('update:progress', { received, total: total || received });
+      const digest = hash.digest('hex');
+      const head = Buffer.alloc(2);
+      const fd = await fs.open(partial, 'r');
+      await fd.read(head, 0, 2, 0);
+      await fd.close();
+      const sizeMismatch = asset.size > 0 && received !== asset.size;
+      if (head.toString('latin1') !== 'MZ' || sizeMismatch || (asset.sha256 && asset.sha256 !== digest)) {
+        await fs.rm(partial, { force: true });
+        return { ok: false, error: 'checksum' };
+      }
+      await fs.rm(target, { force: true });
+      await fs.rename(partial, target);
+      downloadedInstaller = target;
+      return { ok: true };
+    } catch {
+      await fs.rm(partial, { force: true }).catch(() => {});
+      return { ok: false, error: controller.signal.aborted ? 'cancelled' : 'network' };
+    } finally {
+      activeDownload = null;
+    }
+  });
+
+  ipcMain.handle('update:cancel', () => {
+    activeDownload?.abort();
+  });
+
+  // Starts the downloaded installer for this install folder, then quits so files can be replaced.
+  // The installer waits for this process to exit before copying.
+  ipcMain.handle('update:install', async (_event, locale) => {
+    if (!downloadedInstaller || !fsSync.existsSync(downloadedInstaller)) return { ok: false, error: 'notAvailable' };
+    if (getInstallKind() !== 'installed') return { ok: false, error: 'notInstalled' };
+    try {
+      const args = [`--dir=${path.dirname(process.execPath)}`, '--update', `--wait-pid=${process.pid}`];
+      if (locale === 'vi' || locale === 'en') args.push(`--lang=${locale}`);
+      // Reopen with the same profile folder if the app was started with one.
+      const profileDir = app.commandLine.getSwitchValue('user-data-dir');
+      if (profileDir) args.push(`--app-user-data-dir=${profileDir}`);
+      const child = spawn(downloadedInstaller, args, { detached: true, stdio: 'ignore', windowsHide: false });
+      child.unref();
+      await new Promise((resolve, reject) => {
+        child.once('spawn', resolve);
+        child.once('error', reject);
+      });
+    } catch {
+      return { ok: false, error: 'launch' };
+    }
+    setTimeout(() => app.quit(), 150);
+    return { ok: true };
+  });
+
+  ipcMain.handle('update:openPage', async (_event, which) => {
+    const url =
+      which === 'zip' && latestRelease?.zip ? latestRelease.zip.url : latestRelease?.pageUrl || RELEASES_PAGE;
+    if (isGitHubUrl(url)) await shell.openExternal(url);
+  });
+}
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();

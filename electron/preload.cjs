@@ -20,5 +20,16 @@ contextBridge.exposeInMainWorld('neuronDesktop', {
   readAttachment: (relPath) => ipcRenderer.invoke('vault:readAttachment', relPath),
   setTitleBarColors: (color, symbolColor) =>
     ipcRenderer.invoke('window:setTitleBarColors', { color, symbolColor }),
-  setZoom: (factor) => ipcRenderer.invoke('window:setZoom', factor)
+  setZoom: (factor) => ipcRenderer.invoke('window:setZoom', factor),
+  getAppInfo: () => ipcRenderer.invoke('app:getInfo'),
+  checkForUpdate: () => ipcRenderer.invoke('update:check'),
+  downloadUpdate: () => ipcRenderer.invoke('update:download'),
+  cancelUpdateDownload: () => ipcRenderer.invoke('update:cancel'),
+  installUpdate: (locale) => ipcRenderer.invoke('update:install', locale),
+  openReleasePage: (which) => ipcRenderer.invoke('update:openPage', which),
+  onUpdateProgress: (listener) => {
+    const handler = (_event, progress) => listener(progress);
+    ipcRenderer.on('update:progress', handler);
+    return () => ipcRenderer.removeListener('update:progress', handler);
+  }
 });

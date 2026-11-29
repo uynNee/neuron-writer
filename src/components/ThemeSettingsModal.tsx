@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Check, ExternalLink, FolderOpen, Plus, Trash2, X } from 'lucide-react';
 import { useLanguage } from '../i18n/LanguageProvider';
 import type { MessageKey } from '../i18n/messages';
+import { AboutSection } from './AboutSection';
 import { LanguagePicker } from './LanguagePicker';
 import { SelectMenu } from './ui/SelectMenu';
 import type { SelectOption } from './ui/SelectMenu';
@@ -26,6 +27,8 @@ interface ThemeSettingsModalProps {
   onClearFontFolder: () => void;
   /** Section to bring into view when the dialog opens. */
   initialSection?: 'folder';
+  /** Saves pending edits before an update closes the app; false if some could not be saved. */
+  onBeforeUpdate: () => Promise<boolean>;
 }
 
 const THEMES: Array<{ id: ThemeId; label: MessageKey }> = [
@@ -58,7 +61,8 @@ export function ThemeSettingsModal({
   fontScan,
   onPickFontFolder,
   onClearFontFolder,
-  initialSection
+  initialSection,
+  onBeforeUpdate
 }: ThemeSettingsModalProps) {
   const { t, count } = useLanguage();
   const folderRef = useRef<HTMLElement | null>(null);
@@ -429,6 +433,8 @@ export function ThemeSettingsModal({
               )}
             </section>
           )}
+
+          <AboutSection onBeforeUpdate={onBeforeUpdate} />
         </div>
       </div>
     </div>
