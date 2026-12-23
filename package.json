@@ -1,7 +1,7 @@
 {
   "name": "neuron-writer",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.1.0",
   "productName": "Neuron Writer",
   "type": "module",
   "main": "electron/main.cjs",
