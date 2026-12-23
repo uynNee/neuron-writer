@@ -363,5 +363,12 @@
   "alias.onlySpeaker": "Chỉ {speaker} gọi như vậy",
   "alias.linkTo": "Liên kết tới “{title}”",
   "alias.asTyped": "Liên kết “{name}”",
-  "alias.remember": "Nhớ tên gọi này cho lần sau"
+  "alias.remember": "Nhớ tên gọi này cho lần sau",
+  "links.unlink": "Bỏ liên kết",
+  "search.alias": "Tên gọi khác: {name}",
+  "heading.choose": "Liên kết tới đề mục…",
+  "heading.inNote": "Trỏ tới đề mục trong ghi chú này…",
+  "heading.title": "Chọn đề mục",
+  "heading.search": "Tìm đề mục",
+  "heading.empty": "Không tìm thấy đề mục nào."
 }

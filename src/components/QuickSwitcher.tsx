@@ -2,7 +2,8 @@ import { useLanguage } from '../i18n/LanguageProvider';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { FilePlus2, FileText, MessageCircle, MessageSquarePlus, Search } from 'lucide-react';
 import type { NoteFile, WritingFlow } from '../types/vault';
-import { fuzzyScore, getTitleProblem } from '../core/vaultIndexer';
+import { getTitleProblem } from '../core/vaultIndexer';
+import { nameScore } from '../core/aliases';
 import type { OpenMode } from './Sidebar';
 
 interface QuickSwitcherProps {
@@ -17,6 +18,8 @@ interface QuickSwitcherProps {
 interface Match {
   note: NoteFile;
   score: number;
+  /** The other name that matched, when the title did not. */
+  alias?: string;
   /** Text around the first match in the body, when the title itself does not match. */
   snippet?: { before: string; hit: string; after: string };
 }
@@ -52,9 +55,16 @@ export function QuickSwitcher({ notes, purpose = 'open', onOpen, onCreateNote, o
     }
     const results: Match[] = [];
     for (const note of notes) {
-      const titleScore = fuzzyScore(q, note.title);
+      const titleScore = nameScore(q, note.title);
       if (titleScore > 0) {
         results.push({ note, score: 1000 + titleScore });
+        continue;
+      }
+      const alias = (note.frontmatter.aliases ?? [])
+        .map((a) => ({ name: a.name, score: nameScore(q, a.name) }))
+        .sort((a, b) => b.score - a.score)[0];
+      if (alias?.score > 0) {
+        results.push({ note, score: 800 + alias.score, alias: alias.name });
         continue;
       }
       const snippet = bodySnippet(note.body, q);
@@ -140,7 +150,7 @@ export function QuickSwitcher({ notes, purpose = 'open', onOpen, onCreateNote, o
           {query.trim() && matches.length === 0 && (
             <p className="nw-qs-empty" role="status">{t('search.empty')}</p>
           )}
-          {matches.map(({ note, snippet }, idx) => (
+          {matches.map(({ note, snippet, alias }, idx) => (
             <div
               key={note.id}
               id={`qs-option-${idx}`}
@@ -158,6 +168,7 @@ export function QuickSwitcher({ notes, purpose = 'open', onOpen, onCreateNote, o
               </span>
               <span className="nw-qs-item-main">
                 <span className="nw-qs-title">{note.title}</span>
+                {alias && <span className="nw-qs-snippet">{t('search.alias', { name: alias })}</span>}
                 {snippet && (
                   <span className="nw-qs-snippet">
                     {snippet.before}

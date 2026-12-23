@@ -586,29 +586,38 @@ textarea {
   border-radius: var(--radius-pill);
 }
 
-.nw-turn-textarea {
-  width: 100%;
-  field-sizing: content;
+.nw-turn-input {
   min-height: calc(1lh + 4px);
-  border: none;
-  background: transparent;
-  resize: none;
   outline: none;
   font-family: var(--editor-font);
   font-size: var(--editor-font-size);
   line-height: var(--editor-line-height);
   color: var(--text-primary);
-  padding: 2px 0;
-  overflow: auto;
 }
 
-.nw-turn-row.is-context .nw-turn-textarea {
+/* The plain line and the editor that replaces it must break and sit exactly the same. */
+.nw-turn-input .cm-content {
+  padding: 2px 0 !important;
+  white-space: break-spaces;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+.nw-turn-input .cm-line {
+  padding: 0 !important;
+}
+
+.nw-turn-input .cm-scroller {
+  line-height: inherit !important;
+}
+
+.nw-turn-input .cm-editor {
+  color: inherit;
+}
+
+.nw-turn-row.is-context .nw-turn-input {
   font-style: italic;
   color: var(--text-secondary);
-}
-
-.nw-turn-textarea::placeholder {
-  color: var(--text-muted);
 }
 
 .nw-turn-wiki-popover {

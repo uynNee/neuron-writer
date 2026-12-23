@@ -1,4 +1,4 @@
-import type { NoteAlias, NoteFile, VaultIndex } from '../types/vault';
+import type { HeadingItem, NoteAlias, NoteFile, VaultIndex } from '../types/vault';
 import { foldName } from './linkGuard';
 import { fuzzyScore, normalizeNoteId, resolveNoteId } from './vaultIndexer';
 
@@ -36,7 +36,7 @@ export interface LinkCandidate {
 }
 
 /** Matches with or without Vietnamese tone marks; an exact spelling ranks first. */
-function nameScore(query: string, name: string): number {
+export function nameScore(query: string, name: string): number {
   const exact = fuzzyScore(query, name);
   const q = foldName(query);
   const folded = foldName(name);
@@ -125,4 +125,27 @@ export function knownLink(index: VaultIndex, label: string, speaker?: string, sp
   const mine = owners.filter((c) => c.usedBySpeaker);
   const sure = owners.length === 1 ? owners : mine;
   return sure.length === 1 ? showing(linkNameOf(index, sure[0].note), label) : undefined;
+}
+
+export interface HeadingLink {
+  note: NoteFile;
+  heading: HeadingItem;
+  /** "Note#Heading". */
+  target: string;
+}
+
+/** Headings that can be linked to, found by heading or note name; one note's in page order. */
+export function headingLinks(index: VaultIndex, query = '', noteId?: string): HeadingLink[] {
+  const words = foldName(query).split(' ').filter(Boolean);
+  const notes = Array.from(index.notesById.values()).filter((n) => !noteId || n.id === noteId);
+  notes.sort((a, b) => a.title.localeCompare(b.title));
+  return notes.flatMap((note) =>
+    (index.headingsByNote.get(note.id) ?? [])
+      .filter((h) => !/[[\]|]/.test(h.text))
+      .filter((h) => {
+        const text = foldName(`${h.text} ${note.title}`);
+        return words.every((w) => text.includes(w));
+      })
+      .map((heading) => ({ note, heading, target: `${linkNameOf(index, note)}#${heading.text}` }))
+  );
 }

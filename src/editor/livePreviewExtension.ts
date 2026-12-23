@@ -1,4 +1,4 @@
-import { EditorSelection, EditorState, Range, StateEffect, StateField } from '@codemirror/state';
+import { EditorSelection, EditorState, Extension, Range, StateEffect, StateField } from '@codemirror/state';
 import {
   Decoration,
   DecorationSet,
@@ -99,6 +99,80 @@ class WikiLinkWidget extends WidgetType {
   ignoreEvent() {
     return false;
   }
+}
+
+/** The pill for the text between [[ and ]]. */
+function linkWidget(source: string, ctx: LivePreviewContextData | null | undefined): WikiLinkWidget {
+  const inner = source.trim();
+  const pipeIdx = inner.indexOf('|');
+  const targetPart = pipeIdx !== -1 ? inner.slice(0, pipeIdx).trim() : inner;
+  const alias = pipeIdx !== -1 ? inner.slice(pipeIdx + 1).trim() : '';
+  const hashIdx = targetPart.indexOf('#');
+  const target = hashIdx !== -1 ? targetPart.slice(0, hashIdx).trim() : targetPart;
+  const linkHeading = hashIdx !== -1 ? targetPart.slice(hashIdx + 1).trim() : undefined;
+  const displayText = alias || (linkHeading ? `${target} › ${linkHeading}` : target);
+  const targetId = (ctx && resolveNoteId(ctx.vaultIndex, target)) ?? normalizeNoteId(target);
+  const exists = ctx ? ctx.vaultIndex.notesById.has(targetId) : true;
+  const suggestion = !exists ? ctx?.suggestions.get(targetId) : undefined;
+  const base = ctx?.linkAppearance(targetId) ?? { className: 'cm-wikilink-pill', style: '' };
+  const appearance = {
+    className: `${base.className}${exists ? '' : ' is-ghost'}${suggestion ? ' is-suspect' : ''}`,
+    style: base.style
+  };
+  return new WikiLinkWidget(target, displayText, linkHeading, appearance, suggestion && ctx ? ctx.typoHint(suggestion) : '');
+}
+
+/** Redraws the pills after the notes or link styles changed. */
+export const refreshLinkPills = StateEffect.define<null>();
+
+/** Only the link pills, without other formatting: for Dialogue lines. */
+export function linkPills(context: () => LivePreviewContextData): Extension {
+  const build = (view: EditorView): DecorationSet => {
+    const ctx = context();
+    if (ctx.showSource) return Decoration.none;
+    const sel = view.state.selection.main;
+    const text = view.state.doc.toString();
+    const ranges: Range<Decoration>[] = [];
+    for (const m of text.matchAll(/\[\[([^[\]\n]+)\]\]/g)) {
+      const to = m.index + m[0].length;
+      // While the cursor is inside, the link shows as text so the name can be finished.
+      if (view.hasFocus && sel.from > m.index && sel.to < to) continue;
+      ranges.push(Decoration.replace({ widget: linkWidget(m[1], ctx) }).range(m.index, to));
+    }
+    return Decoration.set(ranges);
+  };
+  return ViewPlugin.fromClass(
+    class {
+      decorations: DecorationSet;
+
+      constructor(view: EditorView) {
+        this.decorations = build(view);
+      }
+
+      update(update: ViewUpdate) {
+        const refreshed = update.transactions.some((tr) => tr.effects.some((e) => e.is(refreshLinkPills)));
+        if (refreshed || update.docChanged || update.selectionSet || update.focusChanged) this.decorations = build(update.view);
+      }
+    },
+    {
+      decorations: (v) => v.decorations,
+      provide: (plugin) => EditorView.atomicRanges.of((view) => view.plugin(plugin)?.decorations ?? Decoration.none)
+    }
+  );
+}
+
+/** Text with its links as pills, for a line that is not being edited. */
+export function renderLinkPills(text: string, ctx: LivePreviewContextData): DocumentFragment {
+  const out = document.createDocumentFragment();
+  let at = 0;
+  if (!ctx.showSource) {
+    for (const m of text.matchAll(/\[\[([^[\]\n]+)\]\]/g)) {
+      out.append(text.slice(at, m.index), linkWidget(m[1], ctx).toDOM());
+      at = m.index + m[0].length;
+    }
+  }
+  out.append(text.slice(at));
+  return out;
 }
 
 class BulletWidget extends WidgetType {
@@ -408,25 +482,7 @@ function buildDecorations(view: EditorView): DecorationSet {
         if (!free(a, b)) continue;
         taken.push([a, b]);
         if (typingInside(a, b)) continue;
-        const inner = wm[1].trim();
-        const pipeIdx = inner.indexOf('|');
-        const targetPart = pipeIdx !== -1 ? inner.slice(0, pipeIdx).trim() : inner;
-        const alias = pipeIdx !== -1 ? inner.slice(pipeIdx + 1).trim() : '';
-        const hashIdx = targetPart.indexOf('#');
-        const target = hashIdx !== -1 ? targetPart.slice(0, hashIdx).trim() : targetPart;
-        const linkHeading = hashIdx !== -1 ? targetPart.slice(hashIdx + 1).trim() : undefined;
-        const displayText = alias || (linkHeading ? `${target} › ${linkHeading}` : target);
-        const targetId = (ctx && resolveNoteId(ctx.vaultIndex, target)) ?? normalizeNoteId(target);
-        const exists = ctx ? ctx.vaultIndex.notesById.has(targetId) : true;
-        const suggestion = !exists ? ctx?.suggestions.get(targetId) : undefined;
-        const base = ctx?.linkAppearance(targetId) ?? { className: 'cm-wikilink-pill', style: '' };
-        const appearance = {
-          className: `${base.className}${exists ? '' : ' is-ghost'}${suggestion ? ' is-suspect' : ''}`,
-          style: base.style
-        };
-        add(a, b, Decoration.replace({
-          widget: new WikiLinkWidget(target, displayText, linkHeading, appearance, suggestion && ctx ? ctx.typoHint(suggestion) : '')
-        }));
+        add(a, b, Decoration.replace({ widget: linkWidget(wm[1], ctx) }));
       }
 
       // ---- Inline emphasis ---------------------------------------------------------------

@@ -1,5 +1,5 @@
-import { AtSign, FileText, Link2 } from 'lucide-react';
-import { isKnownName, linksForText } from '../core/aliases';
+import { AtSign, FileText, Heading, Link2 } from 'lucide-react';
+import { isKnownName, headingLinks, linksForText } from '../core/aliases';
 import type { Translator } from '../i18n/messages';
 import type { VaultIndex } from '../types/vault';
 import type { MenuEntry } from './ui/Menu';
@@ -14,11 +14,13 @@ interface SelectionLinkOptions {
   onLink: (linkText: string) => void;
   /** "Another name for…": pick (or create) the note. */
   onChooseNote: () => void;
+  /** "A heading…": pick a heading in some note. */
+  onChooseHeading?: () => void;
 }
 
 /** What selected text can link to: likely notes, a note to choose, or a note not made yet. */
 export function selectionLinkEntries(options: SelectionLinkOptions): MenuEntry[] {
-  const { vaultIndex, label, speaker, speakerNote, t, onLink, onChooseNote } = options;
+  const { vaultIndex, label, speaker, speakerNote, t, onLink, onChooseNote, onChooseHeading } = options;
   const links = linksForText(vaultIndex, label, speaker, speakerNote);
   return [
     ...links.map(({ note, linkText }) => ({
@@ -30,6 +32,9 @@ export function selectionLinkEntries(options: SelectionLinkOptions): MenuEntry[]
     })),
     ...(links.length > 0 ? (['separator'] as MenuEntry[]) : []),
     { id: 'alias', label: t('alias.ofShort'), icon: <AtSign size={14} />, onSelect: onChooseNote },
+    ...(onChooseHeading && headingLinks(vaultIndex).length > 0
+      ? [{ id: 'heading', label: t('heading.choose'), icon: <Heading size={14} />, onSelect: onChooseHeading }]
+      : []),
     ...(isKnownName(vaultIndex, label)
       ? []
       : [

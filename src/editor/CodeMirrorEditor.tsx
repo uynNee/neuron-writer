@@ -14,6 +14,7 @@ import {
   Highlighter,
   Italic,
   Link2,
+  Link2Off,
   List,
   ListOrdered,
   Pilcrow,
@@ -35,9 +36,9 @@ import type { LivePreviewContextData } from './livePreviewExtension';
 import { LINE_TYPES, lineTypeOf, withLineType } from './lineFormat';
 import type { LineType } from './lineFormat';
 import { htmlToMarkdown } from './htmlToMarkdown';
-import { closeWikiLinkEdit, linkableRange, wrapSelectionEdit } from './wikiLinkClose';
+import { closeWikiLinkEdit, linkableRange, unlinkEdit, wrapSelectionEdit } from './wikiLinkClose';
 import { knownLink } from '../core/aliases';
-import { extractWikiLinks } from '../core/vaultIndexer';
+import { linkMouseEvents } from './linkEvents';
 import { selectionLinkEntries } from '../components/selectionLinkEntries';
 import { MenuPanel } from '../components/ui/Menu';
 
@@ -87,6 +88,8 @@ interface CodeMirrorEditorProps {
   onHoverWikiLink?: (info: HoverLinkInfo | null) => void;
   /** Asks which note a newly typed name stands for; `done` gets the link text or null. */
   onNameNote?: (name: string, done: (linkText: string | null) => void) => void;
+  /** Asks for a heading to link to; `done` gets "Note#Heading" or null. */
+  onChooseHeading?: (done: (target: string | null) => void) => void;
   /** Right-click on a [[link]]: actions for the note it points to. */
   onLinkContextMenu?: (target: string, x: number, y: number, rewrite: LinkRewrite) => void;
   /** The selected text (for selection counts), or null when nothing is selected. */
@@ -271,6 +274,7 @@ export const CodeMirrorEditor = forwardRef<CodeMirrorEditorHandle, CodeMirrorEdi
       onHoverWikiLink,
       onLinkContextMenu,
       onNameNote,
+      onChooseHeading,
       onSelectionText
     },
     ref
@@ -279,7 +283,6 @@ export const CodeMirrorEditor = forwardRef<CodeMirrorEditorHandle, CodeMirrorEdi
     const localized = useRef(new Compartment());
     const containerRef = useRef<HTMLDivElement | null>(null);
     const viewRef = useRef<EditorView | null>(null);
-    const hoverTimerRef = useRef<number | null>(null);
     const lineButtonRef = useRef<HTMLButtonElement | null>(null);
     const [toolbar, setToolbar] = useState<{ x: number; y: number } | null>(null);
     const linkButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -374,64 +377,8 @@ export const CodeMirrorEditor = forwardRef<CodeMirrorEditorHandle, CodeMirrorEdi
         view.dispatch({ changes: { from: pos, insert }, selection: { anchor: pos + insert.length } });
       };
 
+      const linkMouse = linkMouseEvents(() => latestRefs.current);
       const domEvents = EditorView.domEventHandlers({
-        mousedown(event) {
-          // The right button opens the link menu; it must not open (or create) the note.
-          if (event.button !== 0) return false;
-          const targetEl = (event.target as HTMLElement | null)?.closest<HTMLElement>('[data-link-target]');
-          if (targetEl && targetEl.dataset.linkTarget) {
-            // A link opens its note in a new tab (Shift: beside this note). Renaming the
-            // linked note happens in that tab; links everywhere follow the new title.
-            event.preventDefault();
-            latestRefs.current.onHoverWikiLink?.(null);
-            latestRefs.current.onOpenWikiLink(
-              targetEl.dataset.linkTarget,
-              event.shiftKey ? 'split' : 'tab',
-              targetEl.dataset.linkHeading
-            );
-            return true;
-          }
-          return false;
-        },
-        contextmenu(event, view) {
-          const targetEl = (event.target as HTMLElement | null)?.closest<HTMLElement>('[data-link-target]');
-          if (!targetEl?.dataset.linkTarget || !latestRefs.current.onLinkContextMenu) return false;
-          event.preventDefault();
-          latestRefs.current.onHoverWikiLink?.(null);
-          const at = view.posAtDOM(targetEl);
-          const line = view.state.doc.lineAt(at);
-          const link = extractWikiLinks(line.text).find((l) => at >= line.from + l.from && at <= line.from + l.to);
-          latestRefs.current.onLinkContextMenu(targetEl.dataset.linkTarget, event.clientX, event.clientY, (next) => {
-            if (!link) return;
-            const from = line.from + link.from;
-            // Only when the link is still where it was clicked.
-            if (view.state.sliceDoc(from, from + link.raw.length) !== link.raw) return;
-            view.dispatch({ changes: { from, to: from + link.raw.length, insert: next(link.raw) } });
-            view.focus();
-          });
-          return true;
-        },
-        mouseover(event) {
-          if (!latestRefs.current.onHoverWikiLink) return false;
-          const targetEl = (event.target as HTMLElement | null)?.closest<HTMLElement>('.cm-wikilink-pill');
-          if (targetEl && targetEl.dataset.linkTarget) {
-            const linkTarget = targetEl.dataset.linkTarget;
-            const rect = targetEl.getBoundingClientRect();
-            if (hoverTimerRef.current) window.clearTimeout(hoverTimerRef.current);
-            hoverTimerRef.current = window.setTimeout(() => {
-              latestRefs.current.onHoverWikiLink?.({ target: linkTarget, x: rect.left, y: rect.bottom + 8 });
-            }, 280);
-          }
-          return false;
-        },
-        mouseout(event) {
-          const targetEl = (event.target as HTMLElement | null)?.closest<HTMLElement>('.cm-wikilink-pill');
-          if (targetEl && hoverTimerRef.current) {
-            window.clearTimeout(hoverTimerRef.current);
-            hoverTimerRef.current = null;
-          }
-          return false;
-        },
         paste(event, view) {
           const data = event.clipboardData;
           if (!data) return false;
@@ -532,6 +479,7 @@ export const CodeMirrorEditor = forwardRef<CodeMirrorEditorHandle, CodeMirrorEdi
           livePreviewContextField,
           livePreviewPlugin,
           skipHiddenLineMarkers,
+          linkMouse.extension,
           domEvents,
           EditorView.updateListener.of((update) => {
             if (update.docChanged) latestRefs.current.onChange(update.state.doc.toString());
@@ -562,7 +510,7 @@ export const CodeMirrorEditor = forwardRef<CodeMirrorEditorHandle, CodeMirrorEdi
       if (autoFocusIfEmpty && !body.trim()) view.focus();
 
       return () => {
-        if (hoverTimerRef.current) window.clearTimeout(hoverTimerRef.current);
+        linkMouse.dispose();
         const sel = view.state.selection.main;
         viewStateByNote.set(noteId, { anchor: sel.anchor, head: sel.head, scrollTop: scroller()?.scrollTop ?? 0 });
         view.destroy();
@@ -668,6 +616,13 @@ export const CodeMirrorEditor = forwardRef<CodeMirrorEditorHandle, CodeMirrorEdi
       return Boolean(view && sel && linkableRange(view.state.doc.toString(), sel.from, sel.to));
     };
 
+    /** Links in the selection, turned back into plain words; null when there are none. */
+    const unlinkSelection = () => {
+      const view = viewRef.current;
+      const sel = view?.state.selection.main;
+      return view && sel && !preview.showSource ? unlinkEdit(view.state.doc.toString(), sel.from, sel.to) : null;
+    };
+
     const lineLabel = (type: LineType) => t(`line.${type}`);
 
     return (
@@ -744,6 +699,24 @@ export const CodeMirrorEditor = forwardRef<CodeMirrorEditorHandle, CodeMirrorEdi
                 <Link2 size={14} />
               </button>
             )}
+            {unlinkSelection() && (
+              <button
+                type="button"
+                title={t('links.unlink')}
+                aria-label={t('links.unlink')}
+                onMouseDown={run((v) => {
+                  const edit = unlinkSelection();
+                  if (!edit) return;
+                  v.dispatch({
+                    changes: { from: edit.from, to: edit.to, insert: edit.insert },
+                    selection: EditorSelection.range(edit.from, edit.cursor)
+                  });
+                  v.focus();
+                })}
+              >
+                <Link2Off size={14} />
+              </button>
+            )}
           </div>
         )}
         {linkChoice && (
@@ -755,6 +728,13 @@ export const CodeMirrorEditor = forwardRef<CodeMirrorEditorHandle, CodeMirrorEdi
               label: linkChoice.label,
               t,
               onLink: (linkText) => applyLinkChoice(linkChoice, linkText),
+              onChooseHeading:
+                onChooseHeading &&
+                (() =>
+                  onChooseHeading((target) => {
+                    if (target) applyLinkChoice(linkChoice, `${target}|${linkChoice.label}`);
+                    viewRef.current?.focus();
+                  })),
               onChooseNote: () =>
                 onNameNote?.(linkChoice.label, (linkText) => {
                   if (linkText) applyLinkChoice(linkChoice, linkText);

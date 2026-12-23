@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRightLeft,
   AtSign,
+  Heading,
+  Link2Off,
   Check,
   Columns2,
   FolderInput,
@@ -60,7 +62,9 @@ import { HomeView } from './components/HomeView';
 import { WordCountButton } from './components/WordCountButton';
 import { LinkStylePicker } from './components/LinkStyleControls';
 import { AliasDialog } from './components/AliasDialog';
-import { addAlias, cleanAlias, linkNameOf } from './core/aliases';
+import { HeadingDialog } from './components/HeadingDialog';
+import { addAlias, cleanAlias, headingLinks, linkNameOf } from './core/aliases';
+import { linkDisplayText } from './editor/wikiLinkClose';
 import { MoveToFolderDialog } from './components/MoveToFolderDialog';
 import { MenuButton, MenuPanel } from './components/ui/Menu';
 import type { MenuEntry } from './components/ui/Menu';
@@ -195,7 +199,9 @@ export function App() {
   const [settingsSection, setSettingsSection] = useState<null | 'general' | 'folder'>(null);
   const [showGraph, setShowGraph] = useState(false);
   const [hoverInfo, setHoverInfo] = useState<HoverLinkInfo | null>(null);
-  const [linkMenu, setLinkMenu] = useState<{ target: string; x: number; y: number; rewrite: LinkRewrite } | null>(null);
+  const [linkMenu, setLinkMenu] = useState<{ target: string; x: number; y: number; rewrite: LinkRewrite; speaker?: string } | null>(null);
+  /** Waiting for a heading to link to, in one note or in any. */
+  const [headingRequest, setHeadingRequest] = useState<{ noteId?: string; done: (target: string | null) => void } | null>(null);
   /** A typed name waiting to be matched with a note ("another name for…"). */
   const [aliasRequest, setAliasRequest] = useState<{
     name: string;
@@ -1284,7 +1290,7 @@ export function App() {
   ];
 
   /** Right-click on a [[link]]: open the note, or change how links to it look. */
-  const linkMenuEntries = (target: string, rewrite: LinkRewrite): MenuEntry[] => {
+  const linkMenuEntries = (target: string, rewrite: LinkRewrite, speaker?: string): MenuEntry[] => {
     const targetNote = vaultIndex.notesById.get(resolveNoteId(vaultIndex, target) ?? '');
     const current = targetNote?.frontmatter.linkStyle ?? '';
     const styles = ['', ...settings.linkStyles.map((s) => s.name)];
@@ -1313,9 +1319,32 @@ export function App() {
               onSelect: () =>
                 handleNameNote(target, (linkText, noteName) => {
                   if (linkText && noteName) rewrite((raw) => pointLinksAt(raw, () => true, linkText, noteName));
-                })
+                }, speaker)
             }
           ]),
+      ...(targetNote && headingLinks(vaultIndex, '', targetNote.id).length > 0
+        ? [
+            {
+              id: 'heading',
+              label: t('heading.inNote'),
+              icon: <Heading size={14} />,
+              onSelect: () =>
+                setHeadingRequest({
+                  noteId: targetNote.id,
+                  done: (next) => {
+                    // The words on the page stay the same; only where the link leads changes.
+                    if (next) rewrite((raw) => `[[${next}|${linkDisplayText(raw)}]]`);
+                  }
+                })
+            }
+          ]
+        : []),
+      {
+        id: 'unlink',
+        label: t('links.unlink'),
+        icon: <Link2Off size={14} />,
+        onSelect: () => rewrite(linkDisplayText)
+      },
       'separator',
       { id: 'style-heading', label: t('linkStyle.change'), disabled: true, onSelect: () => undefined },
       ...styles.map((name) => ({
@@ -1393,6 +1422,10 @@ export function App() {
           speakerNotes={note.frontmatter.speakerNotes}
           onSpeakerNotesChange={(map) => handleSetSpeakerNotes(note.id, map)}
           onNameNote={handleNameNote}
+          preview={previewOptions}
+          onHoverWikiLink={pane === 'main' ? setHoverInfo : undefined}
+          onLinkContextMenu={(target, x, y, rewrite, speaker) => setLinkMenu({ target, x, y, rewrite, speaker })}
+          onChooseHeading={(done) => setHeadingRequest({ done })}
         />
       );
     }
@@ -1413,6 +1446,7 @@ export function App() {
         onOpenWikiLink={handleOpenWikiLink}
         onHoverWikiLink={pane === 'main' ? setHoverInfo : undefined}
         onNameNote={handleNameNote}
+        onChooseHeading={(done) => setHeadingRequest({ done })}
         onLinkContextMenu={(target, x, y, rewrite) => setLinkMenu({ target, x, y, rewrite })}
         onSelectionText={pane === 'main' ? setSelectionText : undefined}
       />
@@ -1813,6 +1847,21 @@ export function App() {
         />
       )}
 
+      {headingRequest && (
+        <HeadingDialog
+          vaultIndex={vaultIndex}
+          noteId={headingRequest.noteId}
+          onChoose={(target) => {
+            setHeadingRequest(null);
+            headingRequest.done(target);
+          }}
+          onClose={() => {
+            setHeadingRequest(null);
+            headingRequest.done(null);
+          }}
+        />
+      )}
+
       {movingNote && (
         <MoveToFolderDialog
           note={movingNote}
@@ -1825,7 +1874,7 @@ export function App() {
 
       {linkMenu && (
         <MenuPanel
-          entries={linkMenuEntries(linkMenu.target, linkMenu.rewrite)}
+          entries={linkMenuEntries(linkMenu.target, linkMenu.rewrite, linkMenu.speaker)}
           anchor={{ x: linkMenu.x, y: linkMenu.y }}
           label={t('note.menu', { title: linkMenu.target })}
           onClose={() => setLinkMenu(null)}

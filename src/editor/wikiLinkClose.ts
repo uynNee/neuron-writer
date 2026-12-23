@@ -1,3 +1,5 @@
+import { extractWikiLinks } from '../core/vaultIndexer';
+
 /**
  * Closing a [[link]] from the keyboard (Tab or Enter), in the editor and in Dialogue turns.
  * The link is finished as `[[Name]]` followed by one space, and the cursor goes after the
@@ -98,4 +100,26 @@ export function bracketSelectionEdit(
     cursor: range.to + 1,
     select: { from: range.from + 1, to: range.to + 1 }
   };
+}
+
+/** The words a link shows: its own text, else "Note › Heading", else the note's name. */
+export function linkDisplayText(raw: string): string {
+  const link = extractWikiLinks(raw)[0];
+  if (!link) return raw;
+  return link.alias ?? (link.heading ? `${link.target} › ${link.heading}` : link.target);
+}
+
+/** Turns every link the selection touches back into the words it shows. Null when there is none. */
+export function unlinkEdit(text: string, from: number, to: number): LinkCloseEdit | null {
+  const links = extractWikiLinks(text).filter((l) => l.from < to && l.to > from);
+  if (links.length === 0) return null;
+  const start = links[0].from;
+  const end = links[links.length - 1].to;
+  let insert = '';
+  let at = start;
+  for (const link of links) {
+    insert += text.slice(at, link.from) + linkDisplayText(link.raw);
+    at = link.to;
+  }
+  return { from: start, to: end, insert, cursor: start + insert.length };
 }

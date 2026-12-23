@@ -363,5 +363,12 @@
   "alias.onlySpeaker": "Only {speaker} uses this name",
   "alias.linkTo": "Link to “{title}”",
   "alias.asTyped": "Link “{name}”",
-  "alias.remember": "Remember this name for next time"
+  "alias.remember": "Remember this name for next time",
+  "links.unlink": "Remove link",
+  "search.alias": "Other name: {name}",
+  "heading.choose": "Link to a heading…",
+  "heading.inNote": "Point to a heading in this note…",
+  "heading.title": "Choose a heading",
+  "heading.search": "Find a heading",
+  "heading.empty": "No headings found."
 }

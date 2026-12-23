@@ -496,7 +496,7 @@ export function Sidebar({
           hits.length === 0 ? (
             <p className="nw-empty-list">{t('sidebar.noMatch')}</p>
           ) : (
-            hits.map(({ note, excerpt }) => renderNote(note, 0, excerpt ?? (note.folder || undefined)))
+            hits.map(({ note, excerpt, alias }) => renderNote(note, 0, (alias ? t('search.alias', { name: alias }) : excerpt) ?? (note.folder || undefined)))
           )
         ) : (
           <>

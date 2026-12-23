@@ -7,8 +7,9 @@ import {
   updateNoteBody,
   updateNoteFrontmatter
 } from '../vaultIndexer';
-import { addAlias, isKnownName, knownLink, linkCandidates, linksForText } from '../aliases';
-import { bracketSelectionEdit, linkableRange, wrapSelectionEdit } from '../../editor/wikiLinkClose';
+import { addAlias, headingLinks, isKnownName, knownLink, linkCandidates, linksForText } from '../aliases';
+import { searchNotes } from '../noteList';
+import { bracketSelectionEdit, linkableRange, linkDisplayText, unlinkEdit, wrapSelectionEdit } from '../../editor/wikiLinkClose';
 
 const named = (title: string, aliases: Array<[string, ...string[]]>) =>
   createNoteObject(title, 'Nhân vật.', { flow: 'context', aliases: aliases.map(([name, ...by]) => ({ name, by })) });
@@ -137,5 +138,37 @@ describe('linking selected text', () => {
     expect(knownLink(index, 'mẹ')).toBeUndefined();
     expect(knownLink(index, 'mẹ', 'Đức')).toBe('Bà Thu|mẹ');
     expect(knownLink(index, 'Lan Chi')).toBeUndefined();
+  });
+});
+
+describe('removing links, finding names and headings', () => {
+  it('keeps the words a link shows', () => {
+    expect(linkDisplayText('[[Lan Chi|chị Hai]]')).toBe('chị Hai');
+    expect(linkDisplayText('[[Lan Chi]]')).toBe('Lan Chi');
+    expect(linkDisplayText('[[Lan Chi#Tuổi thơ]]')).toBe('Lan Chi › Tuổi thơ');
+    const text = 'Gặp [[Lan Chi|chị Hai]] và [[Minh]] ở chợ';
+    const all = unlinkEdit(text, 6, 30)!;
+    expect(text.slice(0, all.from) + all.insert + text.slice(all.to)).toBe('Gặp chị Hai và Minh ở chợ');
+    const one = unlinkEdit(text, 0, 8)!;
+    expect(text.slice(0, one.from) + one.insert + text.slice(one.to)).toBe('Gặp chị Hai và [[Minh]] ở chợ');
+    expect(unlinkEdit(text, 0, 4)).toBeNull();
+  });
+
+  it('finds a note by another name, after title matches and before text matches', () => {
+    const lan = named('Lan Chi', [['chị Hai']]);
+    const title = createNoteObject('Chị Hai Lúa', '');
+    const body = createNoteObject('Chương 1', 'Thấy chị Hai.');
+    const hits = searchNotes([body, lan, title], 'chi hai');
+    expect(hits.map((h) => h.note.title)).toEqual(['Chị Hai Lúa', 'Lan Chi', 'Chương 1']);
+    expect(hits[1].alias).toBe('chị Hai');
+  });
+
+  it('lists headings of one note or all, without tone marks', () => {
+    const a = createNoteObject('Vụ tai nạn', '# Đêm hôm đó\n\n## Sáng [x]\n\n## Sáng hôm sau');
+    const b = createNoteObject('Lan Chi', '# Tuổi thơ');
+    const index = buildVaultIndex([a, b]);
+    expect(headingLinks(index, 'hom sau').map((h) => h.target)).toEqual(['Vụ tai nạn#Sáng hôm sau']);
+    expect(headingLinks(index, '', a.id).map((h) => h.heading.text)).toEqual(['Đêm hôm đó', 'Sáng hôm sau']);
+    expect(headingLinks(index)).toHaveLength(3);
   });
 });

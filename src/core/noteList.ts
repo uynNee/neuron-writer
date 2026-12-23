@@ -59,6 +59,8 @@ export function countNotes(node: FolderNode): number {
 }
 
 export interface NoteSearchHit {
+  /** The other name that matched, when the title did not. */
+  alias?: string;
   note: NoteFile;
   /** For a match in the text (not the title): the line it is on, as plain text. */
   excerpt?: string;
@@ -72,11 +74,17 @@ export function searchNotes(notes: NoteFile[], query: string): NoteSearchHit[] {
   const words = foldName(query).split(' ').filter(Boolean);
   if (words.length === 0) return notes.map((note) => ({ note }));
   const titleHits: NoteSearchHit[] = [];
+  const aliasHits: NoteSearchHit[] = [];
   const textHits: NoteSearchHit[] = [];
   for (const note of notes) {
     const title = foldName(note.title);
     if (words.every((w) => title.includes(w))) {
       titleHits.push({ note });
+      continue;
+    }
+    const alias = note.frontmatter.aliases?.find((a) => words.every((w) => foldName(a.name).includes(w)));
+    if (alias) {
+      aliasHits.push({ note, alias: alias.name });
       continue;
     }
     const body = foldName(note.body);
@@ -85,5 +93,5 @@ export function searchNotes(notes: NoteFile[], query: string): NoteSearchHit[] {
     const line = note.body.split(/\r?\n/).find((l) => foldName(l).includes(word)) ?? '';
     textHits.push({ note, excerpt: plainSnippet(line, 90) });
   }
-  return [...titleHits, ...textHits];
+  return [...titleHits, ...aliasHits, ...textHits];
 }
