@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
-import { FileText, X } from 'lucide-react';
+import { FileText, Plus, X } from 'lucide-react';
 import { linkCandidates } from '../core/aliases';
+import { normalizeNoteId } from '../core/vaultIndexer';
 import { useLanguage } from '../i18n/LanguageProvider';
 import type { NoteFile, VaultIndex } from '../types/vault';
 
@@ -10,15 +11,19 @@ interface AliasDialogProps {
   /** Who is speaking, when the name was typed in a conversation. */
   speaker?: string;
   vaultIndex: VaultIndex;
-  /** `by` is the only speaker who uses the name; undefined when everyone does. */
-  onChoose: (note: NoteFile, by?: string) => void;
+  /** `remember` saves the name on the note; `by` limits it to one speaker. */
+  onChoose: (note: NoteFile, remember: boolean, by?: string) => void;
+  /** Creates a note without leaving the text; null when it could not be made. */
+  onCreate: (title: string) => Promise<NoteFile | null>;
   onClose: () => void;
 }
 
 /** "Another name for…": pick the note a name stands for. */
-export function AliasDialog({ name, speaker, vaultIndex, onChoose, onClose }: AliasDialogProps) {
+export function AliasDialog({ name, speaker, vaultIndex, onChoose, onCreate, onClose }: AliasDialogProps) {
   const { t } = useLanguage();
   const [query, setQuery] = useState('');
+  const [remember, setRemember] = useState(true);
+  const [creating, setCreating] = useState(false);
   const [onlySpeaker, setOnlySpeaker] = useState(true);
 
   const matches = useMemo(() => {
@@ -43,7 +48,17 @@ export function AliasDialog({ name, speaker, vaultIndex, onChoose, onClose }: Al
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [onClose]);
 
-  const choose = (note: NoteFile) => onChoose(note, speaker && onlySpeaker ? speaker : undefined);
+  const choose = (note: NoteFile) => onChoose(note, remember, speaker && onlySpeaker ? speaker : undefined);
+
+  const newTitle = query.trim();
+  const canCreate = newTitle !== '' && !vaultIndex.linkTargets.has(normalizeNoteId(newTitle));
+  const create = async () => {
+    if (creating) return;
+    setCreating(true);
+    const note = await onCreate(newTitle);
+    setCreating(false);
+    if (note) choose(note);
+  };
 
   return (
     <div className="nw-modal-backdrop is-centered" onClick={onClose}>
@@ -70,9 +85,10 @@ export function AliasDialog({ name, speaker, vaultIndex, onChoose, onClose }: Al
             aria-label={t('search.title')}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.nativeEvent.isComposing && query.trim() && matches[0]) {
+              if (e.key === 'Enter' && !e.nativeEvent.isComposing && query.trim()) {
                 e.preventDefault();
-                choose(matches[0]);
+                if (matches[0]) choose(matches[0]);
+                else if (canCreate) void create();
               }
             }}
           />
@@ -85,14 +101,31 @@ export function AliasDialog({ name, speaker, vaultIndex, onChoose, onClose }: Al
               {note.folder && <small className="nw-suggest-detail">{note.folder}</small>}
             </button>
           ))}
-          {matches.length === 0 && <p className="nw-setting-help">{t('search.empty')}</p>}
+          {canCreate && (
+            <button type="button" className="nw-move-option" disabled={creating} onClick={() => void create()}>
+              <Plus size={14} aria-hidden="true" />
+              <span>{t('links.createCard', { title: newTitle })}</span>
+            </button>
+          )}
+          {matches.length === 0 && !canCreate && <p className="nw-setting-help">{t('search.empty')}</p>}
         </div>
-        {speaker && (
-          <label className="nw-alias-only">
-            <input type="checkbox" checked={onlySpeaker} onChange={(e) => setOnlySpeaker(e.target.checked)} />
-            {t('alias.onlySpeaker', { speaker })}
+        <div className="nw-alias-only">
+          <label>
+            <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
+            {t('alias.remember')}
           </label>
-        )}
+          {speaker && (
+            <label>
+              <input
+                type="checkbox"
+                checked={remember && onlySpeaker}
+                disabled={!remember}
+                onChange={(e) => setOnlySpeaker(e.target.checked)}
+              />
+              {t('alias.onlySpeaker', { speaker })}
+            </label>
+          )}
+        </div>
       </div>
     </div>
   );

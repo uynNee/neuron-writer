@@ -13,10 +13,12 @@ import {
 import { fuzzyScore, normalizeNoteId, resolveNoteId } from '../core/vaultIndexer';
 import { isDefaultSpeakerName } from '../i18n/messages';
 import type { LinkOpenMode } from '../editor/CodeMirrorEditor';
-import { MenuButton } from './ui/Menu';
+import { MenuButton, MenuPanel } from './ui/Menu';
 import { Popover } from './ui/Popover';
-import { linkCandidates, newNameFor } from '../core/aliases';
-import { closeWikiLinkEdit, completeWikiLinkEdit } from '../editor/wikiLinkClose';
+import { knownLink, linkCandidates, newNameFor } from '../core/aliases';
+import { textareaRangeRect } from '../editor/textareaCoords';
+import { selectionLinkEntries } from './selectionLinkEntries';
+import { bracketSelectionEdit, closeWikiLinkEdit, completeWikiLinkEdit, linkableRange, wrapSelectionEdit } from '../editor/wikiLinkClose';
 import type { MessageKey } from '../i18n/messages';
 
 /** Rows of the shortcuts popover: keys, then what they do. */
@@ -58,6 +60,16 @@ interface WikiOption {
   detail?: string;
   linkText?: string;
   isDialogue?: boolean;
+}
+
+/** Text selected in a turn that can become a link, and where to show the toolbar. */
+interface SelectedText {
+  turnId: string;
+  from: number;
+  to: number;
+  label: string;
+  left: number;
+  top: number;
 }
 
 interface Snapshot {
@@ -118,10 +130,13 @@ export function DialogueComposer({
     replaceEnd: number;
   } | null>(null);
   const [wikiActive, setWikiActive] = useState(0);
+  // Selected text in a turn: the small link toolbar, and its menu once opened.
+  const [selected, setSelected] = useState<SelectedText | null>(null);
+  const [linkChoice, setLinkChoice] = useState<(SelectedText & { x: number; y: number }) | null>(null);
 
   const listRef = useRef<HTMLDivElement | null>(null);
   const inputRefs = useRef<Map<string, HTMLTextAreaElement>>(new Map());
-  const pendingFocusRef = useRef<{ id: string; caret: number | 'end' } | null>(null);
+  const pendingFocusRef = useRef<{ id: string; caret: number | 'end'; selectTo?: number } | null>(null);
   const lastCommittedBodyRef = useRef<string>(body);
   // Text after the last turn (e.g. a final newline), written back unchanged on save.
   const trailingRef = useRef<string>(parsed.trailing);
@@ -163,6 +178,8 @@ export function DialogueComposer({
     setLastPickedSpeaker('');
     setFrozenFirst(null);
     setWikiSuggest(null);
+    setSelected(null);
+    setLinkChoice(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [noteId]);
 
@@ -183,7 +200,7 @@ export function DialogueComposer({
     if (el) {
       el.focus();
       const caret = pending.caret === 'end' ? el.value.length : pending.caret;
-      el.setSelectionRange(caret, caret);
+      el.setSelectionRange(caret, pending.selectTo ?? caret);
       pendingFocusRef.current = null;
     }
   });
@@ -196,8 +213,8 @@ export function DialogueComposer({
     return () => observer.disconnect();
   }, [resizeAll]);
 
-  const focusTurn = (id: string, caret: number | 'end' = 'end') => {
-    pendingFocusRef.current = { id, caret };
+  const focusTurn = (id: string, caret: number | 'end' = 'end', selectTo?: number) => {
+    pendingFocusRef.current = { id, caret, selectTo };
   };
 
   const snapshot = (): Snapshot => ({
@@ -356,6 +373,35 @@ export function DialogueComposer({
     );
   };
 
+  const linkSelection = (choice: SelectedText, linkText: string) => {
+    const turn = turns.find((tt) => tt.id === choice.turnId);
+    if (!turn || turn.text.slice(choice.from, choice.to) !== choice.label) return;
+    const edit = wrapSelectionEdit(turn.text, choice.from, choice.to, linkText);
+    if (!edit) return;
+    const text = turn.text.slice(0, edit.from) + edit.insert + turn.text.slice(edit.to);
+    focusTurn(turn.id, edit.cursor);
+    setSelected(null);
+    commitChanges(turns.map((tt) => (tt.id === turn.id ? { ...tt, text } : tt)));
+  };
+  const linkSelectionRef = useRef(linkSelection);
+  linkSelectionRef.current = linkSelection;
+
+  const reselect = (choice: SelectedText) => {
+    const el = inputRefs.current.get(choice.turnId);
+    el?.focus();
+    el?.setSelectionRange(choice.from, choice.to);
+  };
+
+  const followSelection = (el: HTMLTextAreaElement, turnId: string) => {
+    const range = linkableRange(el.value, el.selectionStart, el.selectionEnd);
+    if (!range) {
+      setSelected(null);
+      return;
+    }
+    const rect = textareaRangeRect(el, range.from, range.to);
+    setSelected({ ...range, turnId, left: el.offsetLeft + rect.left + rect.width / 2, top: el.offsetTop + rect.top });
+  };
+
   /** Tab or Enter inside an unfinished "[[name": close the link instead of moving on. */
   const closeLinkInTurn = (idx: number, caret: number): boolean => {
     const turn = turns[idx];
@@ -416,9 +462,16 @@ export function DialogueComposer({
     if (e.key === '[') {
       if (selStart !== selEnd) {
         e.preventDefault();
-        const selected = turn.text.slice(selStart, selEnd);
-        const wrapped = `${turn.text.slice(0, selStart)}[[${selected}]]${turn.text.slice(selEnd)}`;
-        handleTurnTextChange(idx, wrapped, selStart + selected.length + 4);
+        // Twice over selected text: [text], then the finished link [[text]].
+        const speaker = speakerOfTurn(idx);
+        const edit = bracketSelectionEdit(turn.text, selStart, selEnd, (label) =>
+          knownLink(vaultIndex, label, speaker, speaker && speakerNotes[speaker])
+        );
+        if (!edit) return;
+        const text = turn.text.slice(0, edit.from) + edit.insert + turn.text.slice(edit.to);
+        focusTurn(turn.id, edit.select?.from ?? edit.cursor, edit.select?.to);
+        setSelected(null);
+        commitChanges(turns.map((tt, i) => (i === idx ? { ...tt, text } : tt)));
         return;
       }
       if (selStart > 0 && turn.text[selStart - 1] === '[') {
@@ -571,6 +624,24 @@ export function DialogueComposer({
       const { [oldName]: linked, ...rest } = speakerNotes;
       onSpeakerNotesChange?.({ ...rest, [next]: linked });
     }
+  };
+
+  const linkChoiceEntries = (choice: SelectedText) => {
+    const speaker = speakerOfTurn(turns.findIndex((tt) => tt.id === choice.turnId));
+    return selectionLinkEntries({
+      vaultIndex,
+      label: choice.label,
+      speaker,
+      speakerNote: speaker && speakerNotes[speaker],
+      t,
+      onLink: (linkText) => linkSelection(choice, linkText),
+      onChooseNote: () =>
+        onNameNote?.(
+          choice.label,
+          (linkText) => (linkText ? linkSelectionRef.current(choice, linkText) : reselect(choice)),
+          speaker && (speakerNote(speaker)?.title ?? speaker)
+        )
+    });
   };
 
   const isEmptyConversation = turns.length === 1 && !turns[0].text && !turns[0].cue;
@@ -859,12 +930,39 @@ export function DialogueComposer({
                   aria-expanded={showWiki}
                   aria-autocomplete="list"
                   onFocus={() => setActiveIndex(idx)}
-                  onBlur={() => setWikiSuggest((s) => (s?.turnIndex === idx ? null : s))}
+                  onBlur={() => {
+                    setWikiSuggest((s) => (s?.turnIndex === idx ? null : s));
+                    setSelected((s) => (s?.turnId === turn.id ? null : s));
+                  }}
+                  onSelect={(e) => followSelection(e.currentTarget, turn.id)}
                   onChange={(e) =>
                     handleTurnTextChange(idx, e.target.value, e.target.selectionStart ?? e.target.value.length)
                   }
                   onKeyDown={(e) => handleKeyDown(e, idx)}
                 />
+
+                {selected?.turnId === turn.id && (
+                  <div
+                    className="nw-selection-toolbar"
+                    role="toolbar"
+                    aria-label={t('format.toolbar')}
+                    style={{ left: selected.left, top: selected.top }}
+                    onMouseDown={(e) => e.preventDefault()}
+                  >
+                    <button
+                      type="button"
+                      title={t('format.link')}
+                      aria-label={t('format.link')}
+                      aria-haspopup="menu"
+                      onClick={(e) => {
+                        const box = e.currentTarget.getBoundingClientRect();
+                        setLinkChoice({ ...selected, x: box.left, y: box.bottom });
+                      }}
+                    >
+                      <Link2 size={14} />
+                    </button>
+                  </div>
+                )}
 
                 {showWiki && (
                   <div id={popoverId} className="nw-turn-wiki-popover" role="listbox" aria-label={t('editor.completions')}>
@@ -892,6 +990,18 @@ export function DialogueComposer({
           );
         })}
       </div>
+
+      {linkChoice && (
+        <MenuPanel
+          label={t('format.link')}
+          anchor={linkChoice}
+          entries={linkChoiceEntries(linkChoice)}
+          onClose={() => {
+            setLinkChoice(null);
+            reselect(linkChoice);
+          }}
+        />
+      )}
 
       {isEmptyConversation && (
         <div className="nw-empty-example" role="note">

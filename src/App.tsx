@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRightLeft,
+  AtSign,
   Check,
   Columns2,
   FolderInput,
@@ -44,7 +45,7 @@ import { createStarterNote, createVaultBackend, VaultBackend } from './storage/v
 import { EXAMPLE_FIRST_TITLES, EXAMPLE_IMAGE_SVG, exampleImageName, exampleNotes } from './storage/examples';
 import type { FolderSelectionResult } from './storage/vaultStorage';
 import { CodeMirrorEditor, CodeMirrorEditorHandle, HoverLinkInfo } from './editor/CodeMirrorEditor';
-import type { LinkOpenMode, PreviewOptions, ScrollTarget } from './editor/CodeMirrorEditor';
+import type { LinkOpenMode, LinkRewrite, PreviewOptions, ScrollTarget } from './editor/CodeMirrorEditor';
 import { DialogueComposer } from './components/DialogueComposer';
 import { WelcomeOnboarding } from './components/WelcomeOnboarding';
 import { Sidebar } from './components/Sidebar';
@@ -71,6 +72,10 @@ import type { Translator } from './i18n/messages';
 import { buildTheme, pillAppearance } from './styles/themeColors';
 
 const SETTINGS_STORAGE_KEY = 'neuron_writer_v2_settings';
+/** Points links at `noteName`; a plain [[name]] keeps showing its name, others keep their own text. */
+const pointLinksAt = (body: string, matches: Parameters<typeof renameWikiLinkTargets>[1], linkText: string, noteName: string) =>
+  renameWikiLinkTargets(body, matches, (l) => (l.alias || l.heading ? noteName : linkText));
+
 const LINKS_PANEL_KEY = 'neuron_writer_links_open';
 const SIDEBAR_WIDTH_KEY = 'neuron_writer_sidebar_width';
 const NOTE_SORT_KEY = 'neuron_writer_note_sort';
@@ -190,7 +195,7 @@ export function App() {
   const [settingsSection, setSettingsSection] = useState<null | 'general' | 'folder'>(null);
   const [showGraph, setShowGraph] = useState(false);
   const [hoverInfo, setHoverInfo] = useState<HoverLinkInfo | null>(null);
-  const [linkMenu, setLinkMenu] = useState<{ target: string; x: number; y: number } | null>(null);
+  const [linkMenu, setLinkMenu] = useState<{ target: string; x: number; y: number; rewrite: LinkRewrite } | null>(null);
   /** A typed name waiting to be matched with a note ("another name for…"). */
   const [aliasRequest, setAliasRequest] = useState<{
     name: string;
@@ -1043,6 +1048,29 @@ export function App() {
     []
   );
 
+  /** Creates an empty note without opening it, so writing continues where it was. */
+  const handleCreateQuietly = useCallback(
+    async (title: string): Promise<NoteFile | null> => {
+      if (!backend) return null;
+      const problem = getTitleProblem(title);
+      if (problem) {
+        pushToast({ tone: 'error', message: t(`title.error.${problem}`, { title }) });
+        return null;
+      }
+      const created = createStarterNote(title, 'context', locale);
+      try {
+        if ((await backend.createNote(created)) === 'exists') throw new Error('exists');
+      } catch {
+        pushToast({ tone: 'error', message: t('create.error', { title }) });
+        return null;
+      }
+      notesRef.current = [created, ...notesRef.current];
+      setNotes((prev) => [created, ...prev]);
+      return created;
+    },
+    [backend, locale, pushToast, t]
+  );
+
   /** A missing link in the open note is another name for an existing note: save it and link there. */
   const handleNameLink = useCallback(
     (link: NoteLinkSummary) => {
@@ -1051,7 +1079,7 @@ export function App() {
         if (!linkText || !noteName) return;
         handleUpdateBody(
           activeNote.id,
-          renameWikiLinkTargets(activeNote.body, link.targetId, (l) => (l.alias || l.heading ? noteName : linkText))
+          pointLinksAt(activeNote.body, link.targetId, linkText, noteName)
         );
       });
     },
@@ -1256,7 +1284,7 @@ export function App() {
   ];
 
   /** Right-click on a [[link]]: open the note, or change how links to it look. */
-  const linkMenuEntries = (target: string): MenuEntry[] => {
+  const linkMenuEntries = (target: string, rewrite: LinkRewrite): MenuEntry[] => {
     const targetNote = vaultIndex.notesById.get(resolveNoteId(vaultIndex, target) ?? '');
     const current = targetNote?.frontmatter.linkStyle ?? '';
     const styles = ['', ...settings.linkStyles.map((s) => s.name)];
@@ -1275,6 +1303,19 @@ export function App() {
         icon: <Columns2 size={14} />,
         onSelect: () => handleOpenWikiLink(target, 'split')
       },
+      ...(targetNote
+        ? []
+        : [
+            {
+              id: 'alias',
+              label: t('alias.ofShort'),
+              icon: <AtSign size={14} />,
+              onSelect: () =>
+                handleNameNote(target, (linkText, noteName) => {
+                  if (linkText && noteName) rewrite((raw) => pointLinksAt(raw, () => true, linkText, noteName));
+                })
+            }
+          ]),
       'separator',
       { id: 'style-heading', label: t('linkStyle.change'), disabled: true, onSelect: () => undefined },
       ...styles.map((name) => ({
@@ -1372,7 +1413,7 @@ export function App() {
         onOpenWikiLink={handleOpenWikiLink}
         onHoverWikiLink={pane === 'main' ? setHoverInfo : undefined}
         onNameNote={handleNameNote}
-        onLinkContextMenu={(target, x, y) => setLinkMenu({ target, x, y })}
+        onLinkContextMenu={(target, x, y, rewrite) => setLinkMenu({ target, x, y, rewrite })}
         onSelectionText={pane === 'main' ? setSelectionText : undefined}
       />
     );
@@ -1757,10 +1798,11 @@ export function App() {
           name={aliasRequest.name}
           speaker={aliasRequest.speaker}
           vaultIndex={vaultIndex}
-          onChoose={(note, by) => {
+          onCreate={handleCreateQuietly}
+          onChoose={(note, remember, by) => {
             const name = cleanAlias(aliasRequest.name);
             const noteName = linkNameOf(vaultIndex, note);
-            handleSetAliases(note.id, addAlias(note, name, by));
+            if (remember) handleSetAliases(note.id, addAlias(note, name, by));
             setAliasRequest(null);
             aliasRequest.done(`${noteName}|${name}`, noteName);
           }}
@@ -1783,7 +1825,7 @@ export function App() {
 
       {linkMenu && (
         <MenuPanel
-          entries={linkMenuEntries(linkMenu.target)}
+          entries={linkMenuEntries(linkMenu.target, linkMenu.rewrite)}
           anchor={{ x: linkMenu.x, y: linkMenu.y }}
           label={t('note.menu', { title: linkMenu.target })}
           onClose={() => setLinkMenu(null)}

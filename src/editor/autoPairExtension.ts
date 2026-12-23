@@ -1,6 +1,7 @@
 import { EditorSelection, Extension } from '@codemirror/state';
 import { EditorView, keymap } from '@codemirror/view';
 import { startCompletion } from '@codemirror/autocomplete';
+import { bracketSelectionEdit } from './wikiLinkClose';
 
 const SIMPLE_PAIRS: Record<string, string> = {
   '[': ']',
@@ -10,7 +11,8 @@ const SIMPLE_PAIRS: Record<string, string> = {
   '=': '='
 };
 
-export function createAutoPairExtension(): Extension {
+/** `resolveLink` names the note that selected text surely means, for "[[" typed over a selection. */
+export function createAutoPairExtension(resolveLink?: (label: string) => string | undefined): Extension {
   const inputHandler = EditorView.inputHandler.of((view, from, to, text) => {
     // Never interfere while an input method (Unikey, EVKey, Windows Vietnamese keyboard)
     // is composing a character: the text is not final yet.
@@ -21,17 +23,14 @@ export function createAutoPairExtension(): Extension {
       const closing = SIMPLE_PAIRS[text];
       const selected = view.state.sliceDoc(from, to);
 
-      // If user already wrapped with [selected] and presses [ again, make it [[selected]]
-      if (text === '[') {
-        const before = from > 0 ? view.state.sliceDoc(from - 1, from) : '';
-        const after = to < view.state.doc.length ? view.state.sliceDoc(to, to + 1) : '';
-        if (before === '[' && after === ']') {
-          view.dispatch({
-            changes: { from: from - 1, to: to + 1, insert: `[[${selected}]]` },
-            selection: EditorSelection.range(from + 1, to + 1)
-          });
-          return true;
-        }
+      // "[" twice over selected text: [text], then the finished link [[text]].
+      const link = text === '[' ? bracketSelectionEdit(view.state.doc.toString(), from, to, resolveLink) : null;
+      if (link) {
+        view.dispatch({
+          changes: { from: link.from, to: link.to, insert: link.insert },
+          selection: link.select ? EditorSelection.range(link.select.from, link.select.to) : EditorSelection.cursor(link.cursor)
+        });
+        return true;
       }
 
       view.dispatch({

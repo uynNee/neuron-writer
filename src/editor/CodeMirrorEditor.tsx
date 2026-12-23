@@ -35,8 +35,14 @@ import type { LivePreviewContextData } from './livePreviewExtension';
 import { LINE_TYPES, lineTypeOf, withLineType } from './lineFormat';
 import type { LineType } from './lineFormat';
 import { htmlToMarkdown } from './htmlToMarkdown';
-import { closeWikiLinkEdit } from './wikiLinkClose';
+import { closeWikiLinkEdit, linkableRange, wrapSelectionEdit } from './wikiLinkClose';
+import { knownLink } from '../core/aliases';
+import { extractWikiLinks } from '../core/vaultIndexer';
+import { selectionLinkEntries } from '../components/selectionLinkEntries';
 import { MenuPanel } from '../components/ui/Menu';
+
+/** Replaces the source of one link in the text, e.g. `[[chị Hai]]`, with what `next` returns. */
+export type LinkRewrite = (next: (raw: string) => string) => void;
 
 export interface HoverLinkInfo {
   target: string;
@@ -82,7 +88,7 @@ interface CodeMirrorEditorProps {
   /** Asks which note a newly typed name stands for; `done` gets the link text or null. */
   onNameNote?: (name: string, done: (linkText: string | null) => void) => void;
   /** Right-click on a [[link]]: actions for the note it points to. */
-  onLinkContextMenu?: (target: string, x: number, y: number) => void;
+  onLinkContextMenu?: (target: string, x: number, y: number, rewrite: LinkRewrite) => void;
   /** The selected text (for selection counts), or null when nothing is selected. */
   onSelectionText?: (text: string | null) => void;
 }
@@ -140,7 +146,7 @@ function closeOpenLink(view: EditorView): boolean {
   return true;
 }
 
-const LIST_LINE = /^s*(?:[-*+]|d+[.)])s/;
+const LIST_LINE = /^\s*(?:[-*+]|\d+[.)])\s/;
 
 /**
  * Tab never moves focus out of the editor by accident: it finishes a [[link]], indents a
@@ -276,6 +282,9 @@ export const CodeMirrorEditor = forwardRef<CodeMirrorEditorHandle, CodeMirrorEdi
     const hoverTimerRef = useRef<number | null>(null);
     const lineButtonRef = useRef<HTMLButtonElement | null>(null);
     const [toolbar, setToolbar] = useState<{ x: number; y: number } | null>(null);
+    const linkButtonRef = useRef<HTMLButtonElement | null>(null);
+    /** Selected text whose link choices are open. */
+    const [linkChoice, setLinkChoice] = useState<{ from: number; to: number; label: string; x: number; y: number } | null>(null);
     const [lineHandle, setLineHandle] = useState<{ top: number; type: LineType } | null>(null);
     const [lineMenuOpen, setLineMenuOpen] = useState(false);
     // Where the line button last was, so it stays put while its menu has focus.
@@ -367,6 +376,8 @@ export const CodeMirrorEditor = forwardRef<CodeMirrorEditorHandle, CodeMirrorEdi
 
       const domEvents = EditorView.domEventHandlers({
         mousedown(event) {
+          // The right button opens the link menu; it must not open (or create) the note.
+          if (event.button !== 0) return false;
           const targetEl = (event.target as HTMLElement | null)?.closest<HTMLElement>('[data-link-target]');
           if (targetEl && targetEl.dataset.linkTarget) {
             // A link opens its note in a new tab (Shift: beside this note). Renaming the
@@ -382,12 +393,22 @@ export const CodeMirrorEditor = forwardRef<CodeMirrorEditorHandle, CodeMirrorEdi
           }
           return false;
         },
-        contextmenu(event) {
+        contextmenu(event, view) {
           const targetEl = (event.target as HTMLElement | null)?.closest<HTMLElement>('[data-link-target]');
           if (!targetEl?.dataset.linkTarget || !latestRefs.current.onLinkContextMenu) return false;
           event.preventDefault();
           latestRefs.current.onHoverWikiLink?.(null);
-          latestRefs.current.onLinkContextMenu(targetEl.dataset.linkTarget, event.clientX, event.clientY);
+          const at = view.posAtDOM(targetEl);
+          const line = view.state.doc.lineAt(at);
+          const link = extractWikiLinks(line.text).find((l) => at >= line.from + l.from && at <= line.from + l.to);
+          latestRefs.current.onLinkContextMenu(targetEl.dataset.linkTarget, event.clientX, event.clientY, (next) => {
+            if (!link) return;
+            const from = line.from + link.from;
+            // Only when the link is still where it was clicked.
+            if (view.state.sliceDoc(from, from + link.raw.length) !== link.raw) return;
+            view.dispatch({ changes: { from, to: from + link.raw.length, insert: next(link.raw) } });
+            view.focus();
+          });
           return true;
         },
         mouseover(event) {
@@ -507,7 +528,7 @@ export const CodeMirrorEditor = forwardRef<CodeMirrorEditorHandle, CodeMirrorEdi
           markdown(),
           EditorView.lineWrapping,
           localized.current.of([]),
-          createAutoPairExtension(),
+          createAutoPairExtension((label) => knownLink(latestRefs.current.vaultIndex, label)),
           livePreviewContextField,
           livePreviewPlugin,
           skipHiddenLineMarkers,
@@ -620,6 +641,33 @@ export const CodeMirrorEditor = forwardRef<CodeMirrorEditorHandle, CodeMirrorEdi
       if (view) action(view);
     };
 
+    /** The link button: undo a link around the selection, or show what it can link to. */
+    const openLinkChoice = (view: EditorView) => {
+      const { from, to } = view.state.selection.main;
+      if (view.state.sliceDoc(from - 2, from) === '[[' && view.state.sliceDoc(to, to + 2) === ']]') {
+        toggleWrap(view, '[[', ']]');
+        return;
+      }
+      const range = linkableRange(view.state.doc.toString(), from, to);
+      const button = linkButtonRef.current?.getBoundingClientRect();
+      if (range && button) setLinkChoice({ ...range, x: button.left, y: button.bottom });
+    };
+
+    const applyLinkChoice = (choice: { from: number; to: number; label: string }, linkText: string) => {
+      const view = viewRef.current;
+      if (!view || view.state.sliceDoc(choice.from, choice.to) !== choice.label) return;
+      const edit = wrapSelectionEdit(view.state.doc.toString(), choice.from, choice.to, linkText);
+      if (!edit) return;
+      view.dispatch({ changes: { from: edit.from, to: edit.to, insert: edit.insert }, selection: { anchor: edit.cursor } });
+      view.focus();
+    };
+
+    const canLink = () => {
+      const view = viewRef.current;
+      const sel = view?.state.selection.main;
+      return Boolean(view && sel && linkableRange(view.state.doc.toString(), sel.from, sel.to));
+    };
+
     const lineLabel = (type: LineType) => t(`line.${type}`);
 
     return (
@@ -684,10 +732,40 @@ export const CodeMirrorEditor = forwardRef<CodeMirrorEditorHandle, CodeMirrorEdi
             <button type="button" title={t('format.highlight')} aria-label={t('format.highlight')} onMouseDown={run((v) => toggleWrap(v, '=='))}>
               <Highlighter size={14} />
             </button>
-            <button type="button" title={t('format.link')} aria-label={t('format.link')} onMouseDown={run((v) => toggleWrap(v, '[[', ']]'))}>
-              <Link2 size={14} />
-            </button>
+            {canLink() && (
+              <button
+                ref={linkButtonRef}
+                type="button"
+                title={t('format.link')}
+                aria-label={t('format.link')}
+                aria-haspopup="menu"
+                onMouseDown={run(openLinkChoice)}
+              >
+                <Link2 size={14} />
+              </button>
+            )}
           </div>
+        )}
+        {linkChoice && (
+          <MenuPanel
+            label={t('format.link')}
+            anchor={linkChoice}
+            entries={selectionLinkEntries({
+              vaultIndex,
+              label: linkChoice.label,
+              t,
+              onLink: (linkText) => applyLinkChoice(linkChoice, linkText),
+              onChooseNote: () =>
+                onNameNote?.(linkChoice.label, (linkText) => {
+                  if (linkText) applyLinkChoice(linkChoice, linkText);
+                  viewRef.current?.focus();
+                })
+            })}
+            onClose={() => {
+              setLinkChoice(null);
+              viewRef.current?.focus();
+            }}
+          />
         )}
       </div>
     );

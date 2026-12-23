@@ -360,5 +360,8 @@
   "alias.of": "“{name}” là tên gọi khác của…",
   "alias.ofShort": "Là tên gọi khác của…",
   "alias.title": "“{name}” là tên gọi khác của ghi chú nào?",
-  "alias.onlySpeaker": "Chỉ {speaker} gọi như vậy"
+  "alias.onlySpeaker": "Chỉ {speaker} gọi như vậy",
+  "alias.linkTo": "Liên kết tới “{title}”",
+  "alias.asTyped": "Liên kết “{name}”",
+  "alias.remember": "Nhớ tên gọi này cho lần sau"
 }

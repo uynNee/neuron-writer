@@ -360,5 +360,8 @@
   "alias.of": "“{name}” is another name for…",
   "alias.ofShort": "Another name for…",
   "alias.title": "Which note is “{name}” another name for?",
-  "alias.onlySpeaker": "Only {speaker} uses this name"
+  "alias.onlySpeaker": "Only {speaker} uses this name",
+  "alias.linkTo": "Link to “{title}”",
+  "alias.asTyped": "Link “{name}”",
+  "alias.remember": "Remember this name for next time"
 }

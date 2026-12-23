@@ -7,7 +7,8 @@ import {
   updateNoteBody,
   updateNoteFrontmatter
 } from '../vaultIndexer';
-import { addAlias, isKnownName, linkCandidates } from '../aliases';
+import { addAlias, isKnownName, knownLink, linkCandidates, linksForText } from '../aliases';
+import { bracketSelectionEdit, linkableRange, wrapSelectionEdit } from '../../editor/wikiLinkClose';
 
 const named = (title: string, aliases: Array<[string, ...string[]]>) =>
   createNoteObject(title, 'Nhân vật.', { flow: 'context', aliases: aliases.map(([name, ...by]) => ({ name, by })) });
@@ -90,5 +91,51 @@ describe('adding a name', () => {
     expect(addAlias(lan, 'chị Hai', 'Đức')).toEqual([{ name: 'chị Hai', by: ['Minh', 'Đức'] }]);
     expect(addAlias(lan, 'chị Hai')).toEqual([{ name: 'chị Hai', by: [] }]);
     expect(addAlias(lan, 'Út|Mén')).toContainEqual({ name: 'Út Mén', by: [] });
+  });
+});
+
+describe('linking selected text', () => {
+  const text = 'Nếu ngày hôm đó không xảy ra';
+  const from = 4;
+  const to = 15;
+  const press = (value: string, a: number, b: number, resolve?: (label: string) => string | undefined) => {
+    const edit = bracketSelectionEdit(value, a, b, resolve)!;
+    return { edit, value: value.slice(0, edit.from) + edit.insert + value.slice(edit.to) };
+  };
+
+  it('[ twice closes the link and moves past the space', () => {
+    const first = press(text, from, to);
+    expect(first.value).toBe('Nếu [ngày hôm đó] không xảy ra');
+    const second = press(first.value, first.edit.select!.from, first.edit.select!.to);
+    expect(second.value).toBe('Nếu [[ngày hôm đó]] không xảy ra');
+    expect(second.value.slice(second.edit.cursor)).toBe('không xảy ra');
+    const known = press(first.value, 5, 16, () => 'Tai nạn|ngày hôm đó');
+    expect(known.value).toBe('Nếu [[Tai nạn|ngày hôm đó]] không xảy ra');
+    expect(known.value.slice(known.edit.cursor)).toBe('không xảy ra');
+  });
+
+  it('leaves out the spaces around, and refuses several lines or links', () => {
+    expect(linkableRange(text, 3, 16)).toEqual({ from, to, label: 'ngày hôm đó' });
+    expect(linkableRange('a\nb', 0, 3)).toBeNull();
+    expect(linkableRange('[[a]] b', 0, 7)).toBeNull();
+    expect(wrapSelectionEdit('Hôm đó', 0, 6)).toEqual({ from: 0, to: 6, insert: '[[Hôm đó]]', cursor: 10 });
+  });
+
+  const lan = named('Lan Chi', [['mẹ', 'Minh'], ['cô Lan']]);
+  const thu = named('Bà Thu', [['mẹ', 'Đức']]);
+  const index = buildVaultIndex([lan, thu]);
+
+  it('keeps the selected words on screen, whichever note they link to', () => {
+    expect(linksForText(index, 'Lan').map((l) => l.linkText)).toEqual(['Lan Chi|Lan']);
+    expect(linksForText(index, 'bé Lan Chi').map((l) => l.linkText)).toEqual(['Lan Chi|bé Lan Chi']);
+    expect(linksForText(index, 'Lan Chi')[0].linkText).toBe('Lan Chi');
+    expect(linksForText(index, 'ngày hôm đó')).toEqual([]);
+  });
+
+  it('picks the note by itself only when the name can mean one note', () => {
+    expect(knownLink(index, 'cô Lan')).toBe('Lan Chi|cô Lan');
+    expect(knownLink(index, 'mẹ')).toBeUndefined();
+    expect(knownLink(index, 'mẹ', 'Đức')).toBe('Bà Thu|mẹ');
+    expect(knownLink(index, 'Lan Chi')).toBeUndefined();
   });
 });

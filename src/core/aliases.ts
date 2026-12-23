@@ -30,6 +30,8 @@ export interface LinkCandidate {
   /** What goes between the brackets: "Lan Chi", or "Lan Chi|chị Hai" for another name. */
   linkText: string;
   alias?: NoteAlias;
+  /** The person speaking uses this name. */
+  usedBySpeaker?: boolean;
   score: number;
 }
 
@@ -44,7 +46,9 @@ function nameScore(query: string, name: string): number {
 
 /** A link to `note`, with its folder when the plain title leads to another note. */
 export function linkNameOf(index: VaultIndex, note: NoteFile): string {
-  return index.linkTargets.get(normalizeNoteId(note.title)) === note.id ? note.title : `${note.folder}/${note.title}`;
+  const owner = index.linkTargets.get(normalizeNoteId(note.title));
+  // No owner yet: the note was created a moment ago.
+  return owner === undefined || owner === note.id || !note.folder ? note.title : `${note.folder}/${note.title}`;
 }
 
 /**
@@ -69,7 +73,7 @@ export function linkCandidates(index: VaultIndex, query: string, speaker?: strin
       if (base <= 0) continue;
       const mine = alias.by.some((b) => callers.has(b.toLowerCase()));
       const othersOnly = callers.size > 0 && alias.by.length > 0 && !mine;
-      found.push({ note, linkText: `${linkName}|${alias.name}`, alias, score: base + (mine ? 60 : othersOnly ? -30 : 0) });
+      found.push({ note, linkText: `${linkName}|${alias.name}`, alias, usedBySpeaker: mine, score: base + (mine ? 60 : othersOnly ? -30 : 0) });
     }
   }
   return found.sort((a, b) => b.score - a.score);
@@ -88,4 +92,37 @@ export function isKnownName(index: VaultIndex, name: string): boolean {
     if (note.frontmatter.aliases?.some((a) => same(a.name, name))) return true;
   }
   return false;
+}
+
+/** Link text for `name` that shows exactly what the writer selected: "Lan Chi|bé Lan". */
+function showing(linkName: string, label: string): string {
+  return linkName === label ? label : `${linkName}|${label}`;
+}
+
+/** Notes to offer for selected text: names that contain it, or titles it contains. */
+export function linksForText(
+  index: VaultIndex,
+  label: string,
+  speaker?: string,
+  speakerNote?: string
+): Array<{ note: NoteFile; linkText: string }> {
+  const wanted = foldName(label);
+  const found = new Map<string, NoteFile>();
+  for (const { note, alias } of linkCandidates(index, label, speaker, speakerNote)) {
+    if (foldName(alias?.name ?? note.title).includes(wanted)) found.set(note.id, note);
+  }
+  for (const note of index.notesById.values()) {
+    const title = foldName(note.title);
+    if (title.length > 2 && ` ${wanted} `.includes(` ${title} `)) found.set(note.id, note);
+  }
+  return Array.from(found.values(), (note) => ({ note, linkText: showing(linkNameOf(index, note), label) })).slice(0, 4);
+}
+
+/** The one note a name surely means (its only owner, or the one this speaker calls that way). */
+export function knownLink(index: VaultIndex, label: string, speaker?: string, speakerNote?: string): string | undefined {
+  if (index.linkTargets.has(normalizeNoteId(label))) return undefined;
+  const owners = linkCandidates(index, label, speaker, speakerNote).filter((c) => c.alias && same(c.alias.name, label));
+  const mine = owners.filter((c) => c.usedBySpeaker);
+  const sure = owners.length === 1 ? owners : mine;
+  return sure.length === 1 ? showing(linkNameOf(index, sure[0].note), label) : undefined;
 }

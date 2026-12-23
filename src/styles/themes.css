@@ -3835,12 +3835,18 @@ button.nw-group-picker[aria-expanded='true'] {
 
 .nw-alias-only {
   display: flex;
-  align-items: center;
+  flex-direction: column;
   gap: 8px;
   padding: 12px 20px 16px;
   border-top: 1px solid var(--border-hairline);
   font-size: var(--fs-sm);
   color: var(--text-primary);
+}
+
+.nw-alias-only label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .nw-alias-only input {
