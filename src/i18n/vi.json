@@ -388,5 +388,9 @@
   "editBar.link": "Liên kết",
   "editBar.image": "Ảnh…",
   "editBar.display": "Chữ và giãn dòng",
-  "settings.lineHeight": "Giãn dòng"
+  "settings.lineHeight": "Giãn dòng",
+  "settings.motion": "Hoạt ảnh",
+  "settings.motionSystem": "Theo Windows",
+  "settings.motionOn": "Bật",
+  "settings.motionOff": "Tắt"
 }

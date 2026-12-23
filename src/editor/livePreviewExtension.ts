@@ -188,6 +188,9 @@ class BulletWidget extends WidgetType {
   }
 }
 
+/** True while a checkbox is being ticked, so only the box that was pressed plays its tick. */
+let ticking = false;
+
 /** A clickable checkbox for "- [ ] task" lines; toggles the [ ] / [x] in the text. */
 class TaskWidget extends WidgetType {
   constructor(
@@ -205,13 +208,18 @@ class TaskWidget extends WidgetType {
   toDOM(view: EditorView) {
     const box = document.createElement('input');
     box.type = 'checkbox';
-    box.className = 'cm-md-task';
+    box.className = ticking && this.checked ? 'cm-md-task is-ticked' : 'cm-md-task';
     box.checked = this.checked;
     box.tabIndex = -1;
     box.addEventListener('mousedown', (event) => {
       event.preventDefault();
       const pos = view.posAtDOM(box) + this.boxOffset;
-      view.dispatch({ changes: { from: pos, to: pos + 1, insert: this.checked ? ' ' : 'x' } });
+      ticking = true;
+      try {
+        view.dispatch({ changes: { from: pos, to: pos + 1, insert: this.checked ? ' ' : 'x' } });
+      } finally {
+        ticking = false;
+      }
     });
     return box;
   }

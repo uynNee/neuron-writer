@@ -3,6 +3,8 @@ import { hasFormat, toggleFormat } from '../../editor/inlineFormat';
 import type { InlineFormat } from '../../editor/inlineFormat';
 import { EditBarStore, fitItems, nearestSide } from '../../editor/editBar';
 import type { BarState } from '../../editor/editBar';
+import { resolveMotion } from '../../styles/motion';
+import { migrateSettings } from '../../types/vault';
 
 /** "a [b] c" marks a selection, "a | c" a cursor. */
 function parse(marked: string) {
@@ -113,5 +115,16 @@ describe('editing toolbar', () => {
     expect(store.get()?.kind).toBe('note');
     store.run({ type: 'undo' });
     expect(main).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('animations setting', () => {
+  it('follows Windows unless the writer chose', () => {
+    expect(migrateSettings({}).motion).toBe('system');
+    expect(resolveMotion('system', true)).toBe('off');
+    expect(resolveMotion('system', false)).toBe('on');
+    expect(resolveMotion(undefined, true)).toBe('off');
+    expect(resolveMotion('on', true)).toBe('on');
+    expect(resolveMotion('off', false)).toBe('off');
   });
 });

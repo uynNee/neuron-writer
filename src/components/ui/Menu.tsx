@@ -28,11 +28,13 @@ export function useFloatingPosition(
   beside?: 'left' | 'right'
 ) {
   const panelRef = useRef<HTMLDivElement | null>(null);
-  const [style, setStyle] = useState<CSSProperties>({ visibility: 'hidden' });
+  // Out of the page's flow from the start, so it is measured at its real width.
+  const [style, setStyle] = useState<CSSProperties>({ position: 'fixed', top: 0, left: 0, visibility: 'hidden' });
 
   useLayoutEffect(() => {
     if (!open || !anchor || !panelRef.current) return;
-    const panel = panelRef.current.getBoundingClientRect();
+    // Not getBoundingClientRect: the panel may still be growing into place.
+    const panel = { width: panelRef.current.offsetWidth, height: panelRef.current.offsetHeight };
     const rect =
       anchor instanceof HTMLElement
         ? anchor.getBoundingClientRect()
@@ -47,7 +49,10 @@ export function useFloatingPosition(
     if (top + panel.height > window.innerHeight - margin) top = rect.top - panel.height - 4;
     left = Math.min(Math.max(margin, left), window.innerWidth - panel.width - margin);
     top = Math.max(margin, top);
-    setStyle({ position: 'fixed', top, left });
+    // It opens out of the place that was pressed.
+    const originX = Math.min(Math.max((rect.left + rect.right) / 2 - left, 0), panel.width);
+    const originY = Math.min(Math.max((rect.top + rect.bottom) / 2 - top, 0), panel.height);
+    setStyle({ position: 'fixed', top, left, transformOrigin: `${originX}px ${originY}px` });
   }, [anchor, open, align, beside]);
 
   // The panel is measured while hidden; it can only take focus once it is visible.

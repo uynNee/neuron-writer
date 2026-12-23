@@ -4078,6 +4078,87 @@ button.nw-group-picker[aria-expanded='true'] {
   margin-top: 4px;
 }
 
+/* ---- Motion ------------------------------------------------------------------------------------
+   Short and light, and never on the text being typed. <html data-motion> comes from
+   Settings (or Windows). Moves between places are in src/styles/motion.ts. */
+@keyframes nw-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes nw-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+}
+
+@keyframes nw-rise {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.985);
+  }
+}
+
+@keyframes nw-leave {
+  to {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+@keyframes nw-tick {
+  40% {
+    transform: scale(1.3);
+  }
+}
+
+[data-motion='on'] :is(.nw-menu, .nw-popover, .nw-hover-card) {
+  animation: nw-pop 130ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+[data-motion='on'] .nw-hover-card {
+  transform-origin: 20px 0;
+}
+
+[data-motion='on'] :is(.nw-modal-backdrop, .nw-selection-toolbar, .nw-edit-bar-zone, .nw-sheet-pane.is-secondary) {
+  animation: nw-fade 140ms ease-out;
+}
+
+[data-motion='on'] .nw-modal {
+  animation: nw-rise 200ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+[data-motion='on'] .nw-toast {
+  animation: nw-rise 200ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+[data-motion='on'] .nw-toast.is-leaving {
+  animation: nw-leave 150ms ease-in forwards;
+}
+
+[data-motion='on'] :is(.nw-turn-row.is-added, .nw-create-popover, .nw-new-folder) {
+  animation: nw-fade 160ms ease-out;
+}
+
+[data-motion='on'] .cm-md-task.is-ticked {
+  animation: nw-tick 220ms ease-out;
+}
+
+[data-motion='on'] :is(.nw-icon-btn, .nw-btn-primary, .nw-btn-ghost, .nw-btn-danger, .nw-create-pill, .nw-edit-bar button) {
+  transition: background var(--transition-fast), color var(--transition-fast), scale 110ms ease-out;
+}
+
+[data-motion='on'] :is(.nw-icon-btn, .nw-btn-primary, .nw-btn-ghost, .nw-btn-danger, .nw-create-pill, .nw-edit-bar button):active:not(:disabled, [aria-disabled='true']) {
+  scale: 0.94;
+}
+
+[data-motion='off'] :is(*, *::before, *::after) {
+  animation: none !important;
+  transition: none !important;
+}
+
 /* ---- Mouse pointer: always the plain Windows arrow, and the I-beam only where you type --------- */
 :root {
   cursor: default;

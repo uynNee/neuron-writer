@@ -1,5 +1,6 @@
 import { useLanguage } from '../i18n/LanguageProvider';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, useRef } from 'react';
+import { useListSlide } from '../styles/motion';
 import {
   ArrowDownUp,
   ChevronDown,
@@ -127,6 +128,21 @@ export function Sidebar({
   const hits = useMemo(() => searchNotes(sortedNotes, query), [sortedNotes, query]);
   const tree = useMemo(() => buildFolderTree(notes, folders, sort, locale), [notes, folders, sort, locale]);
 
+  const listRef = useRef<HTMLElement | null>(null);
+  const order = useMemo(() => {
+    const keys: string[] = [];
+    const walk = (node: FolderNode) => {
+      keys.push(`${node.path}/`);
+      if (collapsed.has(node.path.toLowerCase())) return;
+      node.folders.forEach(walk);
+      node.notes.forEach((n) => keys.push(n.id));
+    };
+    tree.folders.forEach(walk);
+    tree.notes.forEach((n) => keys.push(n.id));
+    return keys.join('\n');
+  }, [tree, collapsed]);
+  useListSlide(listRef, order, !query);
+
   const closeCreateForm = () => {
     setCreatingFlow(null);
     setNewTitle('');
@@ -186,6 +202,7 @@ export function Sidebar({
     return (
       <div
         key={note.id}
+        data-row={note.id}
         className={`nw-note-row ${isActive ? 'is-active' : ''}`}
         style={depth ? { paddingLeft: depth * 14 } : undefined}
         draggable
@@ -253,6 +270,7 @@ export function Sidebar({
     return (
       <div key={node.path} className="nw-folder" role="group" aria-label={node.name}>
         <div
+          data-row={`${node.path}/`}
           className={`nw-folder-row ${dropTarget === node.path ? 'is-drop' : ''}`}
           style={{ paddingLeft: depth * 14 }}
           {...dropProps(node.path)}
@@ -488,6 +506,7 @@ export function Sidebar({
       )}
 
       <nav
+        ref={listRef}
         className={`nw-note-list ${dropTarget === '' ? 'is-drop' : ''}`}
         aria-label={t('sidebar.notes')}
         {...dropProps('')}

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRightLeft,
   AtSign,
@@ -77,6 +77,7 @@ import { customFamilyOf, fontStack, groupFontFiles, loadFontFamily } from './fon
 import type { FontFamilyOption } from './fonts/fontManager';
 import { useLanguage } from './i18n/LanguageProvider';
 import type { Translator } from './i18n/messages';
+import { motionOn, resolveMotion, useLayoutSlide, usePanelSlide } from './styles/motion';
 import { buildTheme, pillAppearance } from './styles/themeColors';
 
 const SETTINGS_STORAGE_KEY = 'neuron_writer_v2_settings';
@@ -297,6 +298,17 @@ export function App() {
     mq.addEventListener('change', onChange);
     return () => mq.removeEventListener('change', onChange);
   }, []);
+
+  // Animations: the writer's choice, or the Windows setting (which can change while the app is open).
+  useLayoutEffect(() => {
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const apply = () => {
+      document.documentElement.dataset.motion = resolveMotion(settings.motion, reduced.matches);
+    };
+    apply();
+    reduced.addEventListener('change', apply);
+    return () => reduced.removeEventListener('change', apply);
+  }, [settings.motion]);
 
   // Theme, fonts and editor measurements.
   useEffect(() => {
@@ -1486,6 +1498,19 @@ export function App() {
   const showEditor = !showOnboarding && activeNote;
 
   const showSidebar = !sidebarCollapsed && !showOnboarding;
+  const showPanel = showLinksPanel && Boolean(activeNote) && !showOnboarding;
+  usePanelSlide(showSidebar, '.nw-shell .nw-sidebar', 'left');
+  usePanelSlide(showPanel, '.nw-shell .nw-context-drawer', 'right');
+  // The page moves over with the panels and the toolbar.
+  useLayoutSlide(`${showSidebar}|${showPanel}`, '.nw-shell .nw-edit-bar, .nw-shell .nw-tabbar, .nw-shell .nw-home-inner');
+  useLayoutSlide(`${showSidebar}|${showPanel}|${editBar.side}|${editBar.hidden}`, '.nw-shell .nw-sheet-column');
+  // Another note fades in, quickly.
+  const shownNoteRef = useRef(activeNoteId);
+  useLayoutEffect(() => {
+    if (shownNoteRef.current === activeNoteId) return;
+    shownNoteRef.current = activeNoteId;
+    if (motionOn()) mainPaneRef.current?.animate([{ opacity: 0.35 }, { opacity: 1 }], { duration: 130, easing: 'ease-out' });
+  }, [activeNoteId]);
 
   /** Drag (or arrow keys on) the edge of the note list to change its width. */
   const startSidebarResize = (event: React.PointerEvent<HTMLDivElement>) => {

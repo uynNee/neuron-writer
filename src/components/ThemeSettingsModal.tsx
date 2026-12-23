@@ -5,7 +5,7 @@ import type { MessageKey } from '../i18n/messages';
 import { AboutSection } from './AboutSection';
 import { LanguagePicker } from './LanguagePicker';
 import { SelectMenu } from './ui/SelectMenu';
-import type { EditorSettings, ThemeId } from '../types/vault';
+import type { EditorSettings, MotionSetting, ThemeId } from '../types/vault';
 import { FONT_SIZE_RANGE, UI_ZOOM_RANGE } from '../types/vault';
 import type { FontFamilyOption } from '../fonts/fontManager';
 import { fontStack } from '../fonts/fontManager';
@@ -35,6 +35,12 @@ interface ThemeSettingsModalProps {
 const THEMES: Array<{ id: ThemeId; label: MessageKey }> = [
   { id: 'blush-minimal', label: 'settings.light' },
   { id: 'velvet-rose', label: 'settings.dark' }
+];
+
+const MOTIONS: Array<{ id: MotionSetting; label: MessageKey }> = [
+  { id: 'system', label: 'settings.motionSystem' },
+  { id: 'on', label: 'settings.motionOn' },
+  { id: 'off', label: 'settings.motionOff' }
 ];
 
 /** Accent presets: null is the hand-tuned default pink theme. */
@@ -178,6 +184,24 @@ export function ThemeSettingsModal({
                   />
                   {!isPreset ? <Check size={13} /> : <Plus size={13} />}
                 </label>
+              </div>
+            </div>
+
+            <div className="nw-setting-row">
+              <span className="nw-setting-label" id="settings-motion">{t('settings.motion')}</span>
+              <div className="nw-segmented" role="radiogroup" aria-labelledby="settings-motion">
+                {MOTIONS.map(({ id, label }) => (
+                  <button
+                    key={id}
+                    type="button"
+                    role="radio"
+                    aria-checked={settings.motion === id}
+                    className={`nw-seg-btn ${settings.motion === id ? 'is-active' : ''}`}
+                    onClick={() => update('motion', id)}
+                  >
+                    {t(label)}
+                  </button>
+                ))}
               </div>
             </div>
 

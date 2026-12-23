@@ -147,8 +147,12 @@ export interface VaultIndex {
   aliasTargets: Map<string, string>;
 }
 
+/** 'system' follows the animation setting of Windows. */
+export type MotionSetting = 'system' | 'on' | 'off';
+
 export interface EditorSettings {
   theme: ThemeId;
+  motion: MotionSetting;
   /** Font of the writing area. */
   editorFont: FontChoice;
   /** Font of menus, lists and buttons. */
@@ -189,6 +193,7 @@ export const UI_ZOOM_RANGE = { min: 0.8, max: 1.5, default: 1 } as const;
 
 export const DEFAULT_SETTINGS: EditorSettings = {
   theme: 'blush-minimal',
+  motion: 'system',
   editorFont: 'inter',
   uiFont: 'inter',
   fontFolder: '',

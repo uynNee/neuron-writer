@@ -388,5 +388,9 @@
   "editBar.link": "Link",
   "editBar.image": "Image…",
   "editBar.display": "Text and line spacing",
-  "settings.lineHeight": "Line spacing"
+  "settings.lineHeight": "Line spacing",
+  "settings.motion": "Animations",
+  "settings.motionSystem": "Follow Windows",
+  "settings.motionOn": "On",
+  "settings.motionOff": "Off"
 }

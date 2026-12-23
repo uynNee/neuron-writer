@@ -165,6 +165,8 @@ export function DialogueComposer({
   const undoStack = useRef<Snapshot[]>([]);
   const redoStack = useRef<Snapshot[]>([]);
   const lastTypingRef = useRef<{ turnId: string; at: number } | null>(null);
+  // The line just added with Enter; it fades in.
+  const addedTurnRef = useRef<string | null>(null);
   // The line that last had the cursor.
   const usedTurnRef = useRef<string | null>(null);
   // After Escape, the next Tab leaves the composer instead of changing the speaker (B4).
@@ -539,6 +541,7 @@ export function DialogueComposer({
         newTurn,
         ...turns.slice(idx + 1)
       ];
+      addedTurnRef.current = newTurn.id;
       focusTurn(newTurn.id, 0);
       setActiveIndex(idx + 1);
       setWikiSuggest(null);
@@ -944,7 +947,7 @@ export function DialogueComposer({
           return (
             <div
               key={turn.id}
-              className={`nw-turn-row ${turn.isContextLine ? 'is-context' : ''} ${isFocused ? 'is-focused' : ''}`}
+              className={`nw-turn-row ${turn.isContextLine ? 'is-context' : ''} ${isFocused ? 'is-focused' : ''} ${addedTurnRef.current === turn.id ? 'is-added' : ''}`}
               onClick={() => setActiveIndex(idx)}
             >
               <SelectMenu

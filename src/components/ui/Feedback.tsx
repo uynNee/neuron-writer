@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { X } from 'lucide-react';
+import { motionOn } from '../../styles/motion';
 
 // ---- Confirm dialog -------------------------------------------------------------------
 
@@ -138,6 +139,8 @@ export interface ToastRequest {
 
 interface ToastItem extends ToastRequest {
   id: number;
+  /** Fading out; removed when that is done. */
+  leaving?: boolean;
 }
 
 let nextToastId = 1;
@@ -148,10 +151,19 @@ export function useToasts(closeLabel: string) {
   const timers = useRef(new Map<number, ReturnType<typeof setTimeout>>());
 
   const dismiss = useCallback((id: number) => {
-    setToasts((list) => list.filter((t) => t.id !== id));
     const timer = timers.current.get(id);
     if (timer) clearTimeout(timer);
     timers.current.delete(id);
+    const remove = () => {
+      timers.current.delete(id);
+      setToasts((list) => list.filter((t) => t.id !== id));
+    };
+    if (!motionOn()) {
+      remove();
+      return;
+    }
+    setToasts((list) => list.map((t) => (t.id === id ? { ...t, leaving: true } : t)));
+    timers.current.set(id, setTimeout(remove, 150));
   }, []);
 
   const pushToast = useCallback(
@@ -186,7 +198,7 @@ export function useToasts(closeLabel: string) {
   const host = (
     <div className="nw-toast-host" role="status" aria-live="polite">
       {toasts.map((toast) => (
-        <div key={toast.id} className={`nw-toast ${toast.tone === 'error' ? 'is-error' : ''}`}>
+        <div key={toast.id} className={`nw-toast ${toast.tone === 'error' ? 'is-error' : ''} ${toast.leaving ? 'is-leaving' : ''}`}>
           <span className="nw-toast-message">{toast.message}</span>
           {toast.actionLabel && toast.onAction && (
             <button

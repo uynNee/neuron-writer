@@ -26,6 +26,7 @@ import type { BarSide, EditBarStore } from '../editor/editBar';
 import type { InlineFormat } from '../editor/inlineFormat';
 import type { LineType } from '../editor/lineFormat';
 import { LINE_ICONS, LINE_SHORTCUTS } from '../editor/CodeMirrorEditor';
+import { motionOn, slideFrom } from '../styles/motion';
 import { FONT_SIZE_RANGE, LINE_HEIGHT_RANGE } from '../types/vault';
 import type { EditorSettings, FontChoice } from '../types/vault';
 import { MenuPanel } from './ui/Menu';
@@ -108,6 +109,23 @@ export function EditBar({
     observer.observe(canvas);
     return () => observer.disconnect();
   }, [vertical, visible]);
+
+  // The bar glides from where its handle was to the new edge.
+  const gripRect = () => barRef.current?.querySelector('[data-item="grip"]')?.getBoundingClientRect();
+  const leftFrom = useRef<DOMRect | undefined>(undefined);
+  const moveTo = (next: BarSide) => {
+    leftFrom.current = gripRect();
+    onSideChange(next);
+  };
+  useLayoutEffect(() => {
+    const old = leftFrom.current;
+    leftFrom.current = undefined;
+    const bar = barRef.current;
+    const grip = gripRect();
+    if (!old || !bar || !grip || !motionOn()) return;
+    const box = bar.getBoundingClientRect();
+    slideFrom(bar, { left: box.left + old.left - grip.left, top: box.top + old.top - grip.top }, 240);
+  }, [side]);
 
   // The open menu belongs to a button that may be gone after a move or a switch of note type.
   useEffect(() => setOpen(null), [side, state?.kind]);
@@ -212,7 +230,7 @@ export function EditBar({
     id: s,
     label: t(`editBar.${s}`),
     checked: s === side,
-    onSelect: () => onSideChange(s)
+    onSelect: () => moveTo(s)
   }));
   const overflow = items
     .filter((item) => !kept.has(item.id))
@@ -314,8 +332,14 @@ export function EditBar({
       handle.removeEventListener('pointerup', onUp);
       handle.removeEventListener('pointercancel', onCancel);
       window.removeEventListener('keydown', onEscape, true);
+      if (drop && draggedRef.current && to !== side) moveTo(to);
+      else if (draggedRef.current && motionOn() && barRef.current) {
+        // Not moved: glide back.
+        const bar = barRef.current;
+        const from = bar.getBoundingClientRect();
+        requestAnimationFrame(() => slideFrom(bar, from));
+      }
       setDrag(null);
-      if (drop && draggedRef.current && to !== side) onSideChange(to);
     };
     const onUp = () => finish(true);
     const onCancel = () => finish(false);
