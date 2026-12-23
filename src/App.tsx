@@ -3,6 +3,7 @@ import {
   ArrowRightLeft,
   Check,
   Columns2,
+  FolderInput,
   FileText,
   House,
   Link2,
@@ -11,18 +12,26 @@ import {
   MoreHorizontal,
   PanelLeft,
   PanelRight,
-  Tag,
+  Pencil,
+  Pin,
+  PinOff,
+  SquarePlus,
   Trash2,
   X
 } from 'lucide-react';
-import type { EditorSettings, LinkGroup, NoteFile, UnlinkedMention, WritingFlow } from './types/vault';
+import type { EditorSettings, NamedLinkStyle, NoteAlias, NoteFile, NoteSort, UnlinkedMention, WritingFlow } from './types/vault';
 import { DEFAULT_SETTINGS, FONT_SIZE_RANGE, migrateSettings } from './types/vault';
 import {
   buildVaultIndex,
+  cleanFolderPath,
   createNoteObject,
   getTitleProblem,
   normalizeNoteId,
+  noteKey,
+  notePath,
   renameWikiLinkTargets,
+  resolveNoteId,
+  uniqueNoteTitle,
   updateNoteBody,
   updateNoteFrontmatter
 } from './core/vaultIndexer';
@@ -31,7 +40,8 @@ import { parseDialogueBody, renameSpeakerInBody } from './core/dialogueParser';
 import { suggestionsForMissing, summarizeNoteLinks } from './core/linkGuard';
 import type { NoteLinkSummary } from './core/linkGuard';
 import { NoteSaveQueue, SaveStateSnapshot } from './core/autosaveManager';
-import { createStarterNote, createVaultBackend, getQuickStartNote, VaultBackend } from './storage/vaultStorage';
+import { createStarterNote, createVaultBackend, VaultBackend } from './storage/vaultStorage';
+import { EXAMPLE_FIRST_TITLES, EXAMPLE_IMAGE_SVG, exampleImageName, exampleNotes } from './storage/examples';
 import type { FolderSelectionResult } from './storage/vaultStorage';
 import { CodeMirrorEditor, CodeMirrorEditorHandle, HoverLinkInfo } from './editor/CodeMirrorEditor';
 import type { LinkOpenMode, PreviewOptions, ScrollTarget } from './editor/CodeMirrorEditor';
@@ -47,8 +57,11 @@ import { ThemeSettingsModal } from './components/ThemeSettingsModal';
 import { GraphModal } from './components/GraphModal';
 import { HomeView } from './components/HomeView';
 import { WordCountButton } from './components/WordCountButton';
-import { SelectMenu } from './components/ui/SelectMenu';
-import { MenuButton } from './components/ui/Menu';
+import { LinkStylePicker } from './components/LinkStyleControls';
+import { AliasDialog } from './components/AliasDialog';
+import { addAlias, cleanAlias, linkNameOf } from './core/aliases';
+import { MoveToFolderDialog } from './components/MoveToFolderDialog';
+import { MenuButton, MenuPanel } from './components/ui/Menu';
 import type { MenuEntry } from './components/ui/Menu';
 import { useConfirm, useToasts } from './components/ui/Feedback';
 import { customFamilyOf, fontStack, groupFontFiles, loadFontFamily } from './fonts/fontManager';
@@ -60,14 +73,22 @@ import { buildTheme, pillAppearance } from './styles/themeColors';
 const SETTINGS_STORAGE_KEY = 'neuron_writer_v2_settings';
 const LINKS_PANEL_KEY = 'neuron_writer_links_open';
 const SIDEBAR_WIDTH_KEY = 'neuron_writer_sidebar_width';
+const NOTE_SORT_KEY = 'neuron_writer_note_sort';
+const SHOW_MARKDOWN_KEY = 'neuron_writer_show_markdown';
+const SPLIT_RATIO_KEY = 'neuron_writer_split_ratio';
+const SPLIT_RATIO = { min: 0.25, max: 0.75, default: 0.5 } as const;
+const clampSplit = (r: number) => Math.min(SPLIT_RATIO.max, Math.max(SPLIT_RATIO.min, r));
 const SIDEBAR_WIDTH = { min: 200, max: 420, default: 248 } as const;
 /** Colour tokens a custom accent overrides (see buildTheme). */
 const THEME_TOKENS = [
   'bg-canvas', 'bg-sidebar', 'bg-elevated', 'bg-pill', 'bg-pill-hover', 'bg-active', 'border-hairline',
   'border-focus', 'text-primary', 'text-secondary', 'text-muted', 'accent', 'accent-hover', 'accent-soft',
-  'on-accent', 'highlight-bg', 'shadow-float'
+  'on-accent', 'highlight-bg', 'shadow-float', 'danger', 'danger-strong', 'on-danger', 'toast-action',
+  'accent-lilac', 'accent-lilac-soft', 'accent-peach', 'accent-peach-soft', 'backdrop-bg'
 ];
 const tabsStorageKey = (vaultPath: string) => `neuron_writer_tabs:${vaultPath.toLowerCase()}`;
+/** The first example note made in a notes folder, so reopening uses the same (edited) set. */
+const examplesStorageKey = (vaultPath: string) => `neuron_writer_examples:${vaultPath.toLowerCase()}`;
 
 interface TitleError {
   noteId: string;
@@ -75,8 +96,8 @@ interface TitleError {
   title: string;
 }
 
-/** Starting link groups, named in the interface language: characters and places. */
-function presetLinkGroups(t: Translator['t']): LinkGroup[] {
+/** Starting link styles, named in the interface language: characters and places. */
+function presetLinkStyles(t: Translator['t']): NamedLinkStyle[] {
   return [
     // Distinct from the default (accent) links so a group is recognisable at a glance.
     { name: t('linkStyle.presetCharacter'), shape: 'pill', fill: 'soft', color: 'violet' },
@@ -90,13 +111,28 @@ function loadSettings(t: Translator['t']): EditorSettings {
     if (raw) {
       const parsed = JSON.parse(raw);
       const settings = migrateSettings(parsed);
-      // Settings saved before link groups existed get the presets once.
-      return parsed.linkGroups === undefined ? { ...settings, linkGroups: presetLinkGroups(t) } : settings;
+      // Settings saved before link styles existed get the presets once.
+      return parsed.linkStyles === undefined && parsed.linkGroups === undefined
+        ? { ...settings, linkStyles: presetLinkStyles(t) }
+        : settings;
     }
   } catch {
     // Fall back to defaults when storage is unavailable or unreadable.
   }
-  return { ...DEFAULT_SETTINGS, linkGroups: presetLinkGroups(t) };
+  return { ...DEFAULT_SETTINGS, linkStyles: presetLinkStyles(t) };
+}
+
+/**
+ * Files written by older versions (e.g. `group:` instead of `linkStyle:`) are saved again in
+ * the current format. Only the frontmatter key changes; the text stays as it is.
+ */
+function migrateLegacyNotes(notes: NoteFile[], backend: VaultBackend): NoteFile[] {
+  return notes.map((note) => {
+    if (!note.legacyFormat) return note;
+    const { legacyFormat: _legacy, ...current } = note;
+    void backend.saveNote(current).catch(() => undefined);
+    return current;
+  });
 }
 
 function readStored<T>(key: string, fallback: T): T {
@@ -124,6 +160,8 @@ export function App() {
   const [backend, setBackend] = useState<VaultBackend | null>(null);
   const [vaultPath, setVaultPath] = useState<string>('');
   const [notes, setNotes] = useState<NoteFile[]>([]);
+  /** Folders inside the notes folder ("a/b"), including empty ones. */
+  const [folders, setFolders] = useState<string[]>([]);
   const [tabs, setTabs] = useState<string[]>([]);
   const [activeNoteId, setActiveNoteId] = useState<string | null>(null);
   const [splitNoteId, setSplitNoteId] = useState<string | null>(null);
@@ -138,6 +176,13 @@ export function App() {
   const [sidebarWidth, setSidebarWidth] = useState(() =>
     Math.min(SIDEBAR_WIDTH.max, Math.max(SIDEBAR_WIDTH.min, readStored(SIDEBAR_WIDTH_KEY, SIDEBAR_WIDTH.default)))
   );
+  const [noteSort, setNoteSort] = useState<NoteSort>(() => readStored<NoteSort>(NOTE_SORT_KEY, 'recent'));
+  // Markdown symbols are hidden while writing; Ctrl+/ shows the text as written.
+  const [showMarkdown, setShowMarkdown] = useState(() => readStored(SHOW_MARKDOWN_KEY, false));
+  // Share of the width the main note takes when another note is open beside it.
+  const [splitRatio, setSplitRatio] = useState(() => clampSplit(readStored(SPLIT_RATIO_KEY, SPLIT_RATIO.default)));
+  const mainPaneRef = useRef<HTMLDivElement | null>(null);
+  const splitPaneRef = useRef<HTMLDivElement | null>(null);
   // Text selected in the editor, for the word-count panel.
   const [selectionText, setSelectionText] = useState<string | null>(null);
 
@@ -145,6 +190,14 @@ export function App() {
   const [settingsSection, setSettingsSection] = useState<null | 'general' | 'folder'>(null);
   const [showGraph, setShowGraph] = useState(false);
   const [hoverInfo, setHoverInfo] = useState<HoverLinkInfo | null>(null);
+  const [linkMenu, setLinkMenu] = useState<{ target: string; x: number; y: number } | null>(null);
+  /** A typed name waiting to be matched with a note ("another name for…"). */
+  const [aliasRequest, setAliasRequest] = useState<{
+    name: string;
+    speaker?: string;
+    done: (linkText: string | null, noteName?: string) => void;
+  } | null>(null);
+  const [movingNote, setMovingNote] = useState<NoteFile | null>(null);
   const [titleError, setTitleError] = useState<TitleError | null>(null);
   const [focusTitleFor, setFocusTitleFor] = useState<string | null>(null);
   // Set when a folder switch was refused because some edits are not saved yet.
@@ -187,9 +240,11 @@ export function App() {
       if (cancelled) return;
       setBackend(b);
       setVaultPath(b.vaultPath);
-      const loaded = await b.loadAllNotes();
+      const loaded = migrateLegacyNotes(await b.loadAllNotes(), b);
+      const loadedFolders = await b.listFolders().catch(() => []);
       if (cancelled) return;
       setNotes(loaded);
+      setFolders(loadedFolders);
       restoreTabs(b.vaultPath, loaded);
       // The start screen is for the first run only; afterwards the app opens on Home.
       if (!b.hasCompletedOnboarding) setShowOnboarding(true);
@@ -207,6 +262,9 @@ export function App() {
 
   useEffect(() => writeStored(LINKS_PANEL_KEY, showLinksPanel), [showLinksPanel]);
   useEffect(() => writeStored(SIDEBAR_WIDTH_KEY, sidebarWidth), [sidebarWidth]);
+  useEffect(() => writeStored(NOTE_SORT_KEY, noteSort), [noteSort]);
+  useEffect(() => writeStored(SHOW_MARKDOWN_KEY, showMarkdown), [showMarkdown]);
+  useEffect(() => writeStored(SPLIT_RATIO_KEY, splitRatio), [splitRatio]);
 
   // Collapse the note list automatically on narrow windows, and bring it back when wide.
   useEffect(() => {
@@ -313,18 +371,21 @@ export function App() {
   }, [backend, vaultPath]);
 
   const vaultIndex = useMemo(() => buildVaultIndex(notes), [notes]);
+  // The latest notes for callbacks that run later (an Undo pressed after other edits).
+  const notesRef = useRef(notes);
+  notesRef.current = notes;
   const activeNote = activeNoteId ? vaultIndex.notesById.get(activeNoteId) ?? null : null;
   const splitNote = splitNoteId ? vaultIndex.notesById.get(splitNoteId) ?? null : null;
   const themeMode = settings.theme === 'velvet-rose' ? 'dark' : 'light';
 
-  /** How links to a note look, from the note's link group (or the default look). */
+  /** How links to a note look, from the note's link style (or the default look). */
   const linkAppearance = useCallback(
     (targetId: string) => {
-      const group = vaultIndex.notesById.get(targetId)?.frontmatter.group;
-      const style = (group && settings.linkGroups.find((g) => g.name === group)) || settings.defaultLinkStyle;
+      const name = vaultIndex.notesById.get(targetId)?.frontmatter.linkStyle;
+      const style = (name && settings.linkStyles.find((g) => g.name === name)) || settings.defaultLinkStyle;
       return pillAppearance(style, themeMode);
     },
-    [vaultIndex, settings.linkGroups, settings.defaultLinkStyle, themeMode]
+    [vaultIndex, settings.linkStyles, settings.defaultLinkStyle, themeMode]
   );
 
   // Missing link targets that are probably typos of existing notes.
@@ -335,9 +396,23 @@ export function App() {
       linkAppearance,
       suggestions: linkSuggestions,
       typoHint: (title: string) => t('links.didYouMean', { title }),
-      loadImage: (path: string) => backend?.attachmentUrl(path) ?? Promise.resolve(null)
+      loadImage: (path: string) => backend?.attachmentUrl(path) ?? Promise.resolve(null),
+      showSource: showMarkdown,
+      imageLabels: {
+        zoom: t('image.zoom'),
+        small: t('image.small'),
+        medium: t('image.medium'),
+        full: t('image.full'),
+        caption: t('image.caption'),
+        captionPlaceholder: t('image.captionPlaceholder'),
+        remove: t('image.remove'),
+        close: t('common.close'),
+        zoomIn: t('image.zoomIn'),
+        zoomOut: t('image.zoomOut'),
+        missing: t('image.missing')
+      }
     }),
-    [linkAppearance, linkSuggestions, t, backend]
+    [linkAppearance, linkSuggestions, t, backend, showMarkdown]
   );
 
   const saveImage = useCallback(
@@ -385,6 +460,21 @@ export function App() {
           if (nextSpeakers) {
             updated = updateNoteFrontmatter(updated, { speakers: nextSpeakers });
           }
+          persistNote(updated);
+          return updated;
+        })
+      );
+    },
+    [persistNote]
+  );
+
+  /** Which note each dialogue speaker stands for (Dialogue → speaker menu → Link to a note). */
+  const handleSetSpeakerNotes = useCallback(
+    (noteId: string, map: Record<string, string>) => {
+      setNotes((prev) =>
+        prev.map((n) => {
+          if (n.id !== noteId) return n;
+          const updated = updateNoteFrontmatter(n, { speakerNotes: Object.keys(map).length ? map : undefined });
           persistNote(updated);
           return updated;
         })
@@ -461,9 +551,13 @@ export function App() {
   // ---- Creating, renaming, deleting -----------------------------------------------------
 
   const handleCreateNote = useCallback(
-    async (title: string, flow: WritingFlow, mode: OpenMode = 'tab') => {
+    async (titleRaw: string, flow: WritingFlow, mode: OpenMode = 'tab', folderRaw = '') => {
       if (!backend) return;
-      const existing = vaultIndex.notesById.get(normalizeNoteId(title));
+      // A link like [[Công việc/Tuxi]] creates "Tuxi" in the folder "Công việc".
+      const parts = cleanFolderPath(titleRaw).split('/');
+      const title = parts.length > 1 && !folderRaw ? parts.pop()! : titleRaw;
+      const folder = parts.length > 0 && !folderRaw && title !== titleRaw ? parts.join('/') : folderRaw;
+      const existing = vaultIndex.notesById.get(noteKey(folder, title));
       if (existing) {
         openNote(existing.id, mode);
         return;
@@ -473,28 +567,112 @@ export function App() {
         pushToast({ tone: 'error', message: t(`title.error.${problem}`, { title }) });
         return;
       }
-      const created = createStarterNote(title, flow, locale);
+      const starter = createStarterNote(title, flow, locale);
+      const created = folder ? createNoteObject(starter.title, starter.content, undefined, Date.now(), folder) : starter;
       try {
-        await backend.saveNote(created);
+        if ((await backend.createNote(created)) === 'exists') throw new Error('exists');
         await backend.completeOnboarding();
       } catch {
         pushToast({ tone: 'error', message: t('create.error', { title }) });
         return;
       }
       setNotes((prev) => [created, ...prev]);
+      if (created.folder) {
+        setFolders((prev) =>
+          prev.some((f) => f.toLowerCase() === created.folder.toLowerCase()) ? prev : [...prev, created.folder]
+        );
+      }
       openNote(created.id, mode);
     },
     [backend, vaultIndex.notesById, locale, openNote, pushToast, t]
   );
 
-  /** A title like "Ghi chú mới", "Ghi chú mới 2", … that no note uses yet. */
+  /** A title like "Ghi chú mới", "Ghi chú mới 2", … that no note in `folder` uses yet. */
   const uniqueTitle = useCallback(
-    (base: string) => {
-      let title = base;
-      for (let n = 2; vaultIndex.notesById.has(normalizeNoteId(title)); n++) title = `${base} ${n}`;
-      return title;
-    },
+    (base: string, folder = '') => uniqueNoteTitle(base, (title) => vaultIndex.notesById.has(noteKey(folder, title))),
     [vaultIndex.notesById]
+  );
+
+  /**
+   * Gives a note a new title and/or folder, and keeps everything pointing at it: [[links]]
+   * in every note, linked speakers, and (if `renameSpeakers`) dialogue lines spoken under
+   * the old name. Returns the note as saved, or null when the file could not be written.
+   */
+  const relocateNote = useCallback(
+    async (note: NoteFile, nextTitle: string, nextFolderRaw: string, renameSpeakers = false): Promise<NoteFile | null> => {
+      if (!backend) return null;
+      const nextFolder = cleanFolderPath(nextFolderRaw);
+      const current = notesRef.current;
+      const before = buildVaultIndex(current);
+      const oldId = note.id;
+      const oldTitle = note.title;
+      // Links by another name keep working after a rename, so only the title itself counts.
+      const pointsAtNote = (target: string) => before.linkTargets.get(normalizeNoteId(cleanFolderPath(target))) === oldId;
+
+      await saveQueueRef.current?.cancelAndSettle(oldId);
+      const latest = current.find((n) => n.id === oldId) ?? note;
+      let moved = createNoteObject(nextTitle, latest.body, latest.frontmatter, Date.now(), nextFolder);
+      // After the change, a plain [[Title]] must still lead here; otherwise links get the folder.
+      const after = buildVaultIndex([...current.filter((n) => n.id !== oldId), moved]);
+      const plainWorks = resolveNoteId(after, nextTitle) === moved.id;
+      const fullName = nextFolder ? `${nextFolder}/${nextTitle}` : nextTitle;
+      const linkText = (link: { target: string }) => (link.target.includes('/') || !plainWorks ? fullName : nextTitle);
+      moved = createNoteObject(nextTitle, renameWikiLinkTargets(latest.body, pointsAtNote, linkText), latest.frontmatter, Date.now(), nextFolder);
+
+      try {
+        if (notePath(latest).toLowerCase() !== notePath(moved).toLowerCase() || latest.filename !== moved.filename) {
+          if ((await backend.moveNote(notePath(latest), notePath(moved))) === 'exists') return null;
+        }
+        await backend.saveNote(moved);
+      } catch {
+        return null;
+      }
+
+      const titleChanged = oldTitle !== nextTitle;
+      // "chị Hai, used by Minh" follows Minh's new name.
+      const renameCaller = (aliases?: NoteAlias[]) => {
+        const isOld = (by: string) => by.toLowerCase() === oldTitle.toLowerCase();
+        if (!titleChanged || !aliases?.some((a) => a.by.some(isOld))) return aliases;
+        return aliases.map((a) => ({ ...a, by: a.by.map((by) => (isOld(by) ? nextTitle : by)) }));
+      };
+      const updatedNotes = new Map<string, NoteFile>();
+      for (const other of current) {
+        if (other.id === oldId) continue;
+        let nextBody = renameWikiLinkTargets(other.body, pointsAtNote, linkText);
+        let nextSpeakers = other.frontmatter.speakers;
+        const linked = other.frontmatter.speakerNotes;
+        const nextLinked =
+          linked && Object.values(linked).some(pointsAtNote)
+            ? Object.fromEntries(Object.entries(linked).map(([k, v]) => [k, pointsAtNote(v) ? linkText({ target: v }) : v]))
+            : linked;
+        if (
+          titleChanged &&
+          renameSpeakers &&
+          other.frontmatter.flow === 'dialogue' &&
+          nextSpeakers.some((sp) => sp.toLowerCase() === oldTitle.toLowerCase())
+        ) {
+          nextBody = renameSpeakerInBody(nextBody, oldTitle, nextTitle).body;
+          nextSpeakers = nextSpeakers.map((sp) => (sp.toLowerCase() === oldTitle.toLowerCase() ? nextTitle : sp));
+        }
+        const nextAliases = renameCaller(other.frontmatter.aliases);
+        const metaChanged =
+          nextSpeakers !== other.frontmatter.speakers || nextLinked !== linked || nextAliases !== other.frontmatter.aliases;
+        if (nextBody !== other.body || metaChanged) {
+          let updated = updateNoteBody(other, nextBody);
+          if (metaChanged) {
+            updated = updateNoteFrontmatter(updated, { speakers: nextSpeakers, speakerNotes: nextLinked, aliases: nextAliases });
+          }
+          updatedNotes.set(other.id, updated);
+          persistNote(updated);
+        }
+      }
+
+      setNotes((prev) => prev.map((n) => (n.id === oldId ? moved : updatedNotes.get(n.id) ?? n)));
+      if (nextFolder) setFolders((prev) => (prev.some((f) => f.toLowerCase() === nextFolder.toLowerCase()) ? prev : [...prev, nextFolder]));
+      replaceOpenNote(oldId, moved.id);
+      return moved;
+    },
+    [backend, persistNote, replaceOpenNote]
   );
 
   /** Renames the active note. Returns false and shows an error when the title cannot be used. */
@@ -510,8 +688,8 @@ export function App() {
       const showError = (problem: TitleError['problem']) =>
         setTitleError({ noteId: activeNote.id, problem, title: cleanTitle });
 
-      // Never let a rename overwrite another note's file.
-      const nextId = normalizeNoteId(cleanTitle);
+      // Never let a rename overwrite another note's file in the same folder.
+      const nextId = noteKey(activeNote.folder, cleanTitle);
       if (nextId !== activeNote.id && vaultIndex.notesById.has(nextId)) {
         showError('duplicate');
         return false;
@@ -522,79 +700,95 @@ export function App() {
         return false;
       }
 
-      const oldId = activeNote.id;
-      const oldTitle = activeNote.title;
-      const oldFilename = activeNote.filename;
-
       // A character's note may also be a speaker in dialogues: offer to rename those lines.
+      const oldTitle = activeNote.title;
       const speakingIn = Array.from(vaultIndex.notesById.values()).filter(
         (n) =>
-          n.id !== oldId &&
+          n.id !== activeNote.id &&
           n.frontmatter.flow === 'dialogue' &&
-          n.frontmatter.speakers.some((s) => s.toLowerCase() === oldTitle.toLowerCase())
+          n.frontmatter.speakers.some((sp) => sp.toLowerCase() === oldTitle.toLowerCase())
       );
       let renameSpeakers = false;
       if (speakingIn.length > 0) {
-        const lines = speakingIn.reduce(
-          (sum, n) => sum + renameSpeakerInBody(n.body, oldTitle, cleanTitle).count,
-          0
-        );
+        const lines = speakingIn.reduce((sum, n) => sum + renameSpeakerInBody(n.body, oldTitle, cleanTitle).count, 0);
         renameSpeakers = await confirm({
           title: t('rename.speakersTitle'),
-          body: count('rename.speakersBody', lines, {
-            old: oldTitle,
-            title: cleanTitle,
-            notes: speakingIn.length
-          }),
+          body: count('rename.speakersBody', lines, { old: oldTitle, title: cleanTitle, notes: speakingIn.length }),
           confirmLabel: t('rename.speakersConfirm'),
           cancelLabel: t('rename.speakersSkip')
         });
       }
 
-      await saveQueueRef.current?.cancelAndSettle(oldId);
-      const renamed = createNoteObject(
-        cleanTitle,
-        renameWikiLinkTargets(activeNote.body, oldId, cleanTitle),
-        activeNote.frontmatter,
-        Date.now()
-      );
-
-      try {
-        await backend.saveNote(renamed);
-        if (oldFilename.toLowerCase() !== renamed.filename.toLowerCase()) {
-          await backend.deleteNote(oldFilename);
-        }
-      } catch {
+      const renamed = await relocateNote(activeNote, cleanTitle, activeNote.folder, renameSpeakers);
+      if (!renamed) {
         showError('saveFailed');
         return false;
       }
-
-      // Keep [[links]] (and, if agreed, speaker names) in other notes pointing at the new title.
-      const updatedNotes = new Map<string, NoteFile>();
-      for (const note of vaultIndex.notesById.values()) {
-        if (note.id === oldId) continue;
-        let nextBody = renameWikiLinkTargets(note.body, oldId, cleanTitle);
-        let nextSpeakers = note.frontmatter.speakers;
-        if (renameSpeakers && speakingIn.includes(note)) {
-          nextBody = renameSpeakerInBody(nextBody, oldTitle, cleanTitle).body;
-          nextSpeakers = nextSpeakers.map((s) => (s.toLowerCase() === oldTitle.toLowerCase() ? cleanTitle : s));
-        }
-        if (nextBody !== note.body || nextSpeakers !== note.frontmatter.speakers) {
-          let updated = updateNoteBody(note, nextBody);
-          if (nextSpeakers !== note.frontmatter.speakers) {
-            updated = updateNoteFrontmatter(updated, { speakers: nextSpeakers });
-          }
-          updatedNotes.set(note.id, updated);
-          persistNote(updated);
-        }
-      }
-
       setTitleError(null);
-      setNotes((prev) => prev.map((n) => (n.id === oldId ? renamed : updatedNotes.get(n.id) ?? n)));
-      replaceOpenNote(oldId, renamed.id);
       return true;
     },
-    [activeNote, backend, t, count, confirm, vaultIndex.notesById, persistNote, replaceOpenNote]
+    [activeNote, backend, t, count, confirm, vaultIndex.notesById, relocateNote]
+  );
+
+  /**
+   * Moves a note into a folder ('' = the top level). If that folder already has a note with
+   * the same name, nothing is replaced: the writer chooses which of the two gets a new name.
+   */
+  const handleMoveNote = useCallback(
+    async (noteId: string, folderRaw: string) => {
+      const note = notesRef.current.find((n) => n.id === noteId);
+      const folder = cleanFolderPath(folderRaw);
+      if (!note || folder.toLowerCase() === note.folder.toLowerCase()) return;
+      const folderLabel = folder || t('folder.top');
+      const isTaken = (title: string) => notesRef.current.some((n) => n.id === noteKey(folder, title));
+      const failed = () => pushToast({ tone: 'error', message: t('move.error', { title: note.title, folder: folderLabel }) });
+
+      const clash = notesRef.current.find((n) => n.id === noteKey(folder, note.title));
+      if (!clash) {
+        if (!(await relocateNote(note, note.title, folder))) failed();
+        return;
+      }
+      const freeName = uniqueNoteTitle(note.title, isTaken);
+      const choice = await choose({
+        title: t('move.clashTitle', { title: note.title, folder: folderLabel }),
+        body: t('move.clashBody'),
+        confirmLabel: t('move.renameMoving', { title: freeName }),
+        secondaryLabel: t('move.renameExisting', { title: freeName }),
+        cancelLabel: t('common.cancel')
+      });
+      if (choice === 'confirm') {
+        if (!(await relocateNote(note, freeName, folder))) failed();
+      } else if (choice === 'secondary') {
+        if (!(await relocateNote(clash, freeName, folder))) return failed();
+        if (!(await relocateNote(note, note.title, folder))) failed();
+      }
+    },
+    [relocateNote, choose, pushToast, t]
+  );
+
+  /** Makes a folder inside `parent` ('' = top level). Returns its path, or null. */
+  const handleCreateFolder = useCallback(
+    async (nameRaw: string, parent = ''): Promise<string | null> => {
+      if (!backend) return null;
+      const name = nameRaw.trim();
+      const problem = getTitleProblem(name);
+      if (!name || problem || name.startsWith('.') || (!parent && name.toLowerCase() === 'attachments')) {
+        pushToast({ tone: 'error', message: t(problem ? `folder.nameError.${problem}` : 'folder.nameError.reserved', { name }) });
+        return null;
+      }
+      const path = cleanFolderPath(parent ? `${parent}/${name}` : name);
+      try {
+        if ((await backend.createFolder(path)) === 'exists') {
+          pushToast({ message: t('folder.exists', { name }) });
+        }
+      } catch {
+        pushToast({ tone: 'error', message: t('folder.createError', { name }) });
+        return null;
+      }
+      setFolders((prev) => (prev.some((f) => f.toLowerCase() === path.toLowerCase()) ? prev : [...prev, path]));
+      return path;
+    },
+    [backend, pushToast, t]
   );
 
   const handleChangeFlow = useCallback(
@@ -614,6 +808,39 @@ export function App() {
     [activeNote, persistNote, confirm, t]
   );
 
+  /**
+   * Undo for a delete. If the old name is free, the note comes back as it was. If a note
+   * with that name was created meanwhile, both are kept: the deleted one returns as
+   * "Name (restored)" and is opened, so nothing is overwritten.
+   */
+  const restoreDeletedNote = useCallback(
+    async (deleted: NoteFile) => {
+      if (!backend) return;
+      const taken = new Set(notesRef.current.map((n) => n.id));
+      const isTaken = (title: string) => taken.has(noteKey(deleted.folder, title));
+      const restoredBase = t('delete.restoredName', { title: deleted.title });
+      const restoredAs = (title: string) => createNoteObject(title, deleted.body, deleted.frontmatter, Date.now(), deleted.folder);
+      let restored = isTaken(deleted.title) ? restoredAs(uniqueNoteTitle(restoredBase, isTaken)) : deleted;
+      try {
+        // A file may exist on disk without being listed here; never write over it.
+        for (let attempt = 0; (await backend.createNote(restored)) === 'exists'; attempt++) {
+          if (attempt > 20) throw new Error('exists');
+          taken.add(restored.id);
+          restored = restoredAs(uniqueNoteTitle(restoredBase, isTaken));
+        }
+      } catch {
+        pushToast({ tone: 'error', message: t('delete.undoError', { title: deleted.title }) });
+        return;
+      }
+      setNotes((prev) => [restored, ...prev.filter((n) => n.id !== restored.id)]);
+      openNote(restored.id, 'tab');
+      if (restored.id !== deleted.id) {
+        pushToast({ message: t('delete.restoredAs', { title: deleted.title, restored: restored.title }) });
+      }
+    },
+    [backend, t, pushToast, openNote]
+  );
+
   const handleDeleteNote = useCallback(
     async (note: NoteFile) => {
       if (!backend) return;
@@ -628,7 +855,7 @@ export function App() {
       const latest = vaultIndex.notesById.get(note.id) ?? note;
       await saveQueueRef.current?.cancelAndSettle(note.id);
       try {
-        await backend.trashNote(latest.filename);
+        await backend.trashNote(notePath(latest));
       } catch {
         pushToast({ tone: 'error', message: t('delete.error', { title: note.title }) });
         return;
@@ -638,31 +865,47 @@ export function App() {
       pushToast({
         message: t(backend.isDesktop ? 'delete.doneDesktop' : 'delete.doneLocal', { title: note.title }),
         actionLabel: t('common.undo'),
-        onAction: async () => {
-          try {
-            await backend.saveNote(latest);
-          } catch {
-            pushToast({ tone: 'error', message: t('delete.undoError', { title: note.title }) });
-            return;
-          }
-          setNotes((prev) => (prev.some((n) => n.id === latest.id) ? prev : [latest, ...prev]));
-          openNote(latest.id, 'tab');
-        }
+        onAction: () => void restoreDeletedNote(latest)
       });
     },
-    [backend, confirm, t, vaultIndex.notesById, pushToast, removeOpenNote, openNote]
+    [backend, confirm, t, vaultIndex.notesById, pushToast, removeOpenNote, restoreDeletedNote]
   );
 
-  const handleOpenQuickStart = useCallback(async () => {
+  /**
+   * Opens the example notes (Home → Open example). The set is made once per notes folder;
+   * afterwards the same notes open again, with the writer's edits, in whatever language
+   * they were made in.
+   */
+  const handleOpenExamples = useCallback(async () => {
     if (!backend) return;
-    const guide = getQuickStartNote(locale);
-    if (!vaultIndex.notesById.has(guide.id)) {
-      await backend.saveNote(guide);
-      setNotes((current) => [guide, ...current]);
+    const find = (id: string | null) => (id ? notesRef.current.find((n) => n.id === id) : undefined);
+    const existing =
+      find(readStored<string | null>(examplesStorageKey(vaultPath), null)) ??
+      EXAMPLE_FIRST_TITLES.map((title) => find(normalizeNoteId(title))).find(Boolean);
+    if (existing) {
+      await backend.completeOnboarding();
+      openNote(existing.id, 'tab');
+      return;
     }
+    let imagePath: string | null = null;
+    try {
+      const bytes = new TextEncoder().encode(EXAMPLE_IMAGE_SVG);
+      imagePath = await backend.saveAttachment(exampleImageName(locale), bytes.buffer as ArrayBuffer);
+    } catch {
+      // The examples still work without the picture.
+    }
+    const set = exampleNotes(locale, imagePath);
+    const created: NoteFile[] = [];
+    for (const note of set) {
+      // A note of the writer's own with the same name is kept, never replaced.
+      if (notesRef.current.some((n) => n.id === note.id)) continue;
+      if ((await backend.createNote(note)) === 'created') created.push(note);
+    }
+    setNotes((prev) => [...created, ...prev]);
+    writeStored(examplesStorageKey(vaultPath), set[0].id);
     await backend.completeOnboarding();
-    openNote(guide.id, 'tab');
-  }, [backend, locale, vaultIndex.notesById, openNote]);
+    openNote(set[0].id, 'tab');
+  }, [backend, locale, vaultPath, openNote]);
 
   // ---- Notes folder ---------------------------------------------------------------------
 
@@ -684,9 +927,18 @@ export function App() {
   const loadFolder = useCallback(
     async (path: string) => {
       if (!backend) return;
+      // Close everything from the old folder first: while the new one loads, no edit may
+      // reach a note that belongs to the other folder.
+      tabsLoadedFor.current = null;
       setVaultPath(path);
-      const loaded = await backend.loadAllNotes();
+      setNotes([]);
+      setFolders([]);
+      setTabs([]);
+      setActiveNoteId(null);
+      setSplitNoteId(null);
+      const loaded = migrateLegacyNotes(await backend.loadAllNotes(), backend);
       setNotes(loaded);
+      setFolders(await backend.listFolders().catch(() => []));
       restoreTabs(path, loaded);
     },
     [backend, restoreTabs]
@@ -718,7 +970,7 @@ export function App() {
   const handleOpenWikiLink = useCallback(
     (target: string, mode: LinkOpenMode, heading?: string) => {
       setHoverInfo(null);
-      const existing = vaultIndex.notesById.get(normalizeNoteId(target));
+      const existing = vaultIndex.notesById.get(resolveNoteId(vaultIndex, target) ?? '');
       if (existing) {
         openNote(existing.id, mode, heading ? { heading } : undefined);
         return;
@@ -736,14 +988,14 @@ export function App() {
         cancelLabel: t('common.cancel')
       }).then((choice) => {
         if (choice === 'confirm') {
-          const match = vaultIndex.notesById.get(normalizeNoteId(suggestion));
+          const match = vaultIndex.notesById.get(resolveNoteId(vaultIndex, suggestion) ?? '');
           if (match) openNote(match.id, mode);
         } else if (choice === 'secondary') {
           void handleCreateNote(target, 'context', mode);
         }
       });
     },
-    [vaultIndex.notesById, openNote, handleCreateNote, linkSuggestions, choose, t]
+    [vaultIndex, openNote, handleCreateNote, linkSuggestions, choose, t]
   );
 
   // Links written in the open note, and jumping between the places each one appears.
@@ -770,15 +1022,64 @@ export function App() {
     [activeNote, handleUpdateBody]
   );
 
-  /** Sets the link group of the open note ('' = no group). */
-  const handleSetGroup = useCallback(
-    (group: string) => {
-      if (!activeNote) return;
-      const updated = updateNoteFrontmatter(activeNote, { group: group || undefined });
-      setNotes((prev) => prev.map((n) => (n.id === activeNote.id ? updated : n)));
+  /**
+   * Sets the link style of a note ('' = default). A link to a note that does not exist yet
+   * creates that note, so its style has somewhere to be saved.
+   */
+  const handleSetAliases = useCallback(
+    (noteId: string, aliases: NoteAlias[]) => {
+      const existing = notesRef.current.find((n) => n.id === noteId);
+      if (!existing || existing.frontmatter.aliases === aliases) return;
+      const updated = updateNoteFrontmatter(existing, { aliases: aliases.length ? aliases : undefined });
+      setNotes((prev) => prev.map((n) => (n.id === noteId ? updated : n)));
       persistNote(updated);
     },
-    [activeNote, persistNote]
+    [persistNote]
+  );
+
+  const handleNameNote = useCallback(
+    (name: string, done: (linkText: string | null, noteName?: string) => void, speaker?: string) =>
+      setAliasRequest({ name, done, speaker }),
+    []
+  );
+
+  /** A missing link in the open note is another name for an existing note: save it and link there. */
+  const handleNameLink = useCallback(
+    (link: NoteLinkSummary) => {
+      if (!activeNote) return;
+      handleNameNote(link.title, (linkText, noteName) => {
+        if (!linkText || !noteName) return;
+        handleUpdateBody(
+          activeNote.id,
+          renameWikiLinkTargets(activeNote.body, link.targetId, (l) => (l.alias || l.heading ? noteName : linkText))
+        );
+      });
+    },
+    [activeNote, handleNameNote, handleUpdateBody]
+  );
+
+  const handleSetLinkStyle = useCallback(
+    async (noteIdOrTitle: string, style: string) => {
+      const existing =
+        notesRef.current.find((n) => n.id === noteIdOrTitle) ??
+        notesRef.current.find((n) => n.id === resolveNoteId(buildVaultIndex(notesRef.current), noteIdOrTitle));
+      if (existing) {
+        const updated = updateNoteFrontmatter(existing, { linkStyle: style || undefined });
+        setNotes((prev) => prev.map((n) => (n.id === existing.id ? updated : n)));
+        persistNote(updated);
+        return;
+      }
+      if (!backend || getTitleProblem(noteIdOrTitle)) return;
+      const created = createNoteObject(noteIdOrTitle, '', { flow: 'context', linkStyle: style || undefined });
+      try {
+        if ((await backend.createNote(created)) === 'exists') throw new Error('exists');
+      } catch {
+        pushToast({ tone: 'error', message: t('create.error', { title: noteIdOrTitle }) });
+        return;
+      }
+      setNotes((prev) => [created, ...prev]);
+    },
+    [persistNote, backend, pushToast, t]
   );
 
   /** Changes the writing size by `delta` px (0 resets) and says so in a toast. */
@@ -849,6 +1150,9 @@ export function App() {
       } else if ((e.code === 'Digit0' || e.code === 'Numpad0') && !e.shiftKey && !e.altKey) {
         e.preventDefault();
         changeFontSize(0);
+      } else if (e.code === 'Slash' && !e.shiftKey && !e.altKey) {
+        e.preventDefault();
+        setShowMarkdown((v) => !v);
       } else if (key === 'n' && !e.shiftKey) {
         e.preventDefault();
         void handleCreateNote(uniqueTitle(t('new.context')), 'context', 'tab');
@@ -882,13 +1186,6 @@ export function App() {
     [activeNote]
   );
 
-  const groupOptions = useMemo(() => {
-    const names = settings.linkGroups.map((g) => g.name);
-    const current = activeNote?.frontmatter.group;
-    if (current && !names.includes(current)) names.push(current);
-    return [{ value: '', label: t('linkStyle.noGroup') }, ...names.map((n) => ({ value: n, label: n }))];
-  }, [settings.linkGroups, activeNote, t]);
-
   const activeTitleError =
     titleError && activeNote && titleError.noteId === activeNote.id ? titleError : null;
 
@@ -896,6 +1193,98 @@ export function App() {
     .map((id) => vaultIndex.notesById.get(id))
     .filter((n): n is NoteFile => Boolean(n))
     .map((n) => ({ id: n.id, title: n.title, flow: n.frontmatter.flow }));
+
+  /** Pins a note to the top of the lists, or unpins it. Its "last edited" time stays the same. */
+  const handleTogglePin = useCallback(
+    (note: NoteFile) => {
+      const latest = notesRef.current.find((n) => n.id === note.id) ?? note;
+      const updated = {
+        ...updateNoteFrontmatter(latest, { pinned: latest.frontmatter.pinned ? undefined : true }),
+        updatedAt: latest.updatedAt
+      };
+      setNotes((prev) => prev.map((n) => (n.id === note.id ? updated : n)));
+      persistNote(updated);
+    },
+    [persistNote]
+  );
+
+  /** Actions for a note in the note list and on Home (menu button and right-click). */
+  const noteActions = (note: NoteFile): MenuEntry[] => [
+    {
+      id: 'tab',
+      label: t('note.openInTab'),
+      hint: t('hint.ctrlClick'),
+      icon: <SquarePlus size={14} />,
+      onSelect: () => openNote(note.id, 'tab')
+    },
+    {
+      id: 'split',
+      label: t('common.openBeside'),
+      hint: t('hint.shiftClick'),
+      icon: <Columns2 size={14} />,
+      onSelect: () => openNote(note.id, 'split')
+    },
+    {
+      id: 'pin',
+      label: t(note.frontmatter.pinned ? 'note.unpin' : 'note.pin'),
+      icon: note.frontmatter.pinned ? <PinOff size={14} /> : <Pin size={14} />,
+      onSelect: () => handleTogglePin(note)
+    },
+    {
+      id: 'move',
+      label: t('move.action'),
+      icon: <FolderInput size={14} />,
+      onSelect: () => setMovingNote(note)
+    },
+    {
+      id: 'rename',
+      label: t('note.rename'),
+      icon: <Pencil size={14} />,
+      onSelect: () => {
+        openNote(note.id);
+        setFocusTitleFor(note.id);
+      }
+    },
+    'separator',
+    {
+      id: 'delete',
+      label: t('note.delete'),
+      icon: <Trash2 size={14} />,
+      danger: true,
+      onSelect: () => void handleDeleteNote(note)
+    }
+  ];
+
+  /** Right-click on a [[link]]: open the note, or change how links to it look. */
+  const linkMenuEntries = (target: string): MenuEntry[] => {
+    const targetNote = vaultIndex.notesById.get(resolveNoteId(vaultIndex, target) ?? '');
+    const current = targetNote?.frontmatter.linkStyle ?? '';
+    const styles = ['', ...settings.linkStyles.map((s) => s.name)];
+    if (current && !styles.includes(current)) styles.push(current);
+    return [
+      {
+        id: 'tab',
+        label: t('note.openInTab'),
+        icon: <SquarePlus size={14} />,
+        onSelect: () => handleOpenWikiLink(target, 'tab')
+      },
+      {
+        id: 'split',
+        label: t('common.openBeside'),
+        hint: t('hint.shiftClick'),
+        icon: <Columns2 size={14} />,
+        onSelect: () => handleOpenWikiLink(target, 'split')
+      },
+      'separator',
+      { id: 'style-heading', label: t('linkStyle.change'), disabled: true, onSelect: () => undefined },
+      ...styles.map((name) => ({
+        id: `style-${name}`,
+        label: name || t('linkStyle.default'),
+        checked: current === name,
+        onSelect: () => void handleSetLinkStyle(targetNote?.id ?? target, name)
+      }))
+    ];
+  };
 
   const noteMenu = (note: NoteFile): MenuEntry[] => {
     const otherFlow: WritingFlow = note.frontmatter.flow === 'dialogue' ? 'context' : 'dialogue';
@@ -927,6 +1316,13 @@ export function App() {
         checked: showLinksPanel,
         onSelect: () => setShowLinksPanel((open) => !open)
       },
+      {
+        id: 'markdown',
+        label: t('editor.showMarkdown'),
+        hint: 'Ctrl+/',
+        checked: showMarkdown,
+        onSelect: () => setShowMarkdown((v) => !v)
+      },
       'separator',
       {
         id: 'delete',
@@ -943,6 +1339,8 @@ export function App() {
     if (note.frontmatter.flow === 'dialogue') {
       return (
         <DialogueComposer
+          // A same-named note in another notes folder is a different note (own undo history).
+          key={vaultPath}
           noteId={note.id}
           body={note.body}
           configuredSpeakers={note.frontmatter.speakers}
@@ -951,13 +1349,18 @@ export function App() {
           idPrefix={pane}
           onChange={(nextBody, nextSpeakers) => handleUpdateBody(note.id, nextBody, nextSpeakers)}
           onOpenNote={handleOpenWikiLink}
+          speakerNotes={note.frontmatter.speakerNotes}
+          onSpeakerNotesChange={(map) => handleSetSpeakerNotes(note.id, map)}
+          onNameNote={handleNameNote}
         />
       );
     }
     return (
       <CodeMirrorEditor
         ref={pane === 'main' ? primaryEditorRef : undefined}
-        noteId={pane === 'main' ? note.id : `split-${note.id}`}
+        // Includes the notes folder: a same-named note in another folder is a different note,
+        // and must not inherit this one's undo history or cursor.
+        noteId={`${pane}|${vaultPath}|${note.id}`}
         body={note.body}
         vaultIndex={vaultIndex}
         preview={previewOptions}
@@ -968,6 +1371,8 @@ export function App() {
         onChange={(nextBody) => handleUpdateBody(note.id, nextBody)}
         onOpenWikiLink={handleOpenWikiLink}
         onHoverWikiLink={pane === 'main' ? setHoverInfo : undefined}
+        onNameNote={handleNameNote}
+        onLinkContextMenu={(target, x, y) => setLinkMenu({ target, x, y })}
         onSelectionText={pane === 'main' ? setSelectionText : undefined}
       />
     );
@@ -993,6 +1398,23 @@ export function App() {
     handle.addEventListener('pointerup', onUp);
   };
 
+  /** Drag (or arrow keys on) the line between two notes side by side to share the width. */
+  const startSplitResize = (event: React.PointerEvent<HTMLDivElement>) => {
+    const main = mainPaneRef.current?.getBoundingClientRect().width ?? 0;
+    const total = main + (splitPaneRef.current?.getBoundingClientRect().width ?? 0);
+    if (!total) return;
+    const startX = event.clientX;
+    const handle = event.currentTarget;
+    handle.setPointerCapture(event.pointerId);
+    const onMove = (e: PointerEvent) => setSplitRatio(clampSplit((main + e.clientX - startX) / total));
+    const onUp = () => {
+      handle.removeEventListener('pointermove', onMove);
+      handle.removeEventListener('pointerup', onUp);
+    };
+    handle.addEventListener('pointermove', onMove);
+    handle.addEventListener('pointerup', onUp);
+  };
+
   return (
     <div className="nw-shell">
       {showSidebar && (
@@ -1006,16 +1428,19 @@ export function App() {
             isDesktop={isDesktop}
             onCollapse={() => setSidebarCollapsed(true)}
             onOpenNote={(id, mode) => openNote(id, mode)}
-            onCreateNote={(title, flow) => void handleCreateNote(title, flow, 'tab')}
-            onRenameNote={(id) => {
-              openNote(id);
-              setFocusTitleFor(id);
+            onCreateNote={(title, flow, folder) => void handleCreateNote(title, flow, 'tab', folder)}
+            folders={folders}
+            onCreateInFolder={(folder) => {
+              const title = uniqueTitle(t('new.context'), folder);
+              void handleCreateNote(title, 'context', 'tab', folder).then(() => setFocusTitleFor(noteKey(folder, title)));
             }}
-            onDeleteNote={(note) => void handleDeleteNote(note)}
-            onOpenQuickSwitcher={() => setQuickSwitcher('open')}
+            onCreateFolder={handleCreateFolder}
+            onMoveNote={(id, folder) => void handleMoveNote(id, folder)}
+            noteMenu={noteActions}
+            sort={noteSort}
+            onChangeSort={setNoteSort}
             onOpenGraph={() => setShowGraph(true)}
             onOpenSettings={(section) => setSettingsSection(section ?? 'general')}
-            onOpenGuide={() => void handleOpenQuickStart()}
             onChangeFolder={async () => {
               const res = await handlePickFolder();
               if (res && !res.ok) pushToast({ tone: 'error', message: t(`folder.error.${res.error}`) });
@@ -1098,7 +1523,7 @@ export function App() {
               hasExistingNotes={notes.length > 0}
               onPickFolder={handlePickFolder}
               onSetFolderPath={handleSetFolderPath}
-              onOpenQuickStart={handleOpenQuickStart}
+              onOpenQuickStart={handleOpenExamples}
               onStartBlank={(flow) => void handleCreateNote(uniqueTitle(t(`new.${flow}`)), flow, 'tab')}
               onDismiss={() => setShowOnboarding(false)}
             />
@@ -1108,12 +1533,17 @@ export function App() {
               onOpenNote={(id, mode) => openNote(id, mode)}
               onCreate={(flow) => void handleCreateNote(uniqueTitle(t(`new.${flow}`)), flow, 'tab')}
               onSearch={() => setQuickSwitcher('open')}
-              onOpenGuide={() => void handleOpenQuickStart()}
+              onOpenExamples={() => void handleOpenExamples()}
+              noteMenu={noteActions}
             />
           ) : (
             <>
               <div className="nw-workspace-panes">
-                <div className="nw-sheet-pane">
+                <div
+                  className="nw-sheet-pane"
+                  ref={mainPaneRef}
+                  style={splitNote ? { flex: `${splitRatio} 1 0` } : undefined}
+                >
                   <div className="nw-sheet-column">
                     <header className="nw-sheet-header">
                       <div className="nw-note-meta">
@@ -1126,18 +1556,13 @@ export function App() {
                           {t(`flow.${activeNote.frontmatter.flow}`)}
                         </span>
                         <div className="nw-note-actions">
-                          <SelectMenu
-                            className="nw-group-picker"
-                            value={activeNote.frontmatter.group ?? ''}
-                            options={groupOptions}
-                            label={t('linkStyle.groupFor', { title: activeNote.title })}
-                            renderValue={(option) => (
-                              <>
-                                <Tag size={12} aria-hidden="true" />
-                                <span>{option?.value ? option.label : t('linkStyle.noGroup')}</span>
-                              </>
-                            )}
-                            onChange={handleSetGroup}
+                          <LinkStylePicker
+                            noteTitle={activeNote.title}
+                            value={activeNote.frontmatter.linkStyle}
+                            settings={settings}
+                            mode={themeMode}
+                            onPick={(style) => void handleSetLinkStyle(activeNote.id, style)}
+                            onSettingsChange={setSettings}
                           />
                           <MenuButton
                             className="nw-icon-btn"
@@ -1190,7 +1615,32 @@ export function App() {
                 </div>
 
                 {splitNote && (
-                  <div className="nw-sheet-pane is-secondary">
+                  <div
+                    className="nw-split-resizer"
+                    role="separator"
+                    aria-orientation="vertical"
+                    aria-label={t('editor.splitResize')}
+                    aria-valuemin={SPLIT_RATIO.min * 100}
+                    aria-valuemax={SPLIT_RATIO.max * 100}
+                    aria-valuenow={Math.round(splitRatio * 100)}
+                    tabIndex={0}
+                    title={t('sidebar.resizeHint')}
+                    onPointerDown={startSplitResize}
+                    onDoubleClick={() => setSplitRatio(SPLIT_RATIO.default)}
+                    onKeyDown={(e) => {
+                      const step = e.key === 'ArrowLeft' ? -0.05 : e.key === 'ArrowRight' ? 0.05 : 0;
+                      if (!step) return;
+                      e.preventDefault();
+                      setSplitRatio((r) => clampSplit(r + step));
+                    }}
+                  />
+                )}
+                {splitNote && (
+                  <div
+                    className="nw-sheet-pane is-secondary"
+                    ref={splitPaneRef}
+                    style={{ flex: `${1 - splitRatio} 1 0` }}
+                  >
                     <div className="nw-sheet-column">
                       <div className="nw-split-header">
                         <button
@@ -1233,6 +1683,8 @@ export function App() {
                     noteLinks={activeNoteLinks}
                     onJumpToLink={activeNote.frontmatter.flow === 'dialogue' ? undefined : handleJumpToLink}
                     onFixLink={handleFixLink}
+                    onNameLink={handleNameLink}
+                    onAliasesChange={(aliases) => handleSetAliases(activeNote.id, aliases)}
                     linkAppearance={linkAppearance}
                   />
                 )}
@@ -1292,11 +1744,49 @@ export function App() {
       {hoverInfo && (
         <HoverPreviewCard
           target={hoverInfo.target}
-          note={vaultIndex.notesById.get(normalizeNoteId(hoverInfo.target))}
+          note={vaultIndex.notesById.get(resolveNoteId(vaultIndex, hoverInfo.target) ?? '')}
           x={hoverInfo.x}
           y={hoverInfo.y}
           onOpen={handleOpenWikiLink}
           onClose={() => setHoverInfo(null)}
+        />
+      )}
+
+      {aliasRequest && (
+        <AliasDialog
+          name={aliasRequest.name}
+          speaker={aliasRequest.speaker}
+          vaultIndex={vaultIndex}
+          onChoose={(note, by) => {
+            const name = cleanAlias(aliasRequest.name);
+            const noteName = linkNameOf(vaultIndex, note);
+            handleSetAliases(note.id, addAlias(note, name, by));
+            setAliasRequest(null);
+            aliasRequest.done(`${noteName}|${name}`, noteName);
+          }}
+          onClose={() => {
+            setAliasRequest(null);
+            aliasRequest.done(null);
+          }}
+        />
+      )}
+
+      {movingNote && (
+        <MoveToFolderDialog
+          note={movingNote}
+          folders={folders}
+          onMove={(folder) => void handleMoveNote(movingNote.id, folder)}
+          onCreateFolder={(name) => handleCreateFolder(name, '')}
+          onClose={() => setMovingNote(null)}
+        />
+      )}
+
+      {linkMenu && (
+        <MenuPanel
+          entries={linkMenuEntries(linkMenu.target)}
+          anchor={{ x: linkMenu.x, y: linkMenu.y }}
+          label={t('note.menu', { title: linkMenu.target })}
+          onClose={() => setLinkMenu(null)}
         />
       )}
 

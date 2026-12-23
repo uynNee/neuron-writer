@@ -1,12 +1,15 @@
 import { useLanguage } from '../i18n/LanguageProvider';
 import { useMemo } from 'react';
 import { ArrowUpRight, AtSign, Link2, Network, TriangleAlert, X } from 'lucide-react';
-import type { NoteFile, UnlinkedMention, VaultIndex } from '../types/vault';
+import type { BacklinkMatch } from '../types/vault';
+import type { NoteAlias, NoteFile, UnlinkedMention, VaultIndex } from '../types/vault';
 import { findUnlinkedMentions } from '../core/vaultIndexer';
+import { isDefaultSpeakerName } from '../i18n/messages';
 import type { NoteLinkSummary } from '../core/linkGuard';
 import type { LinkAppearance } from '../editor/livePreviewExtension';
 import { styleObject } from '../styles/themeColors';
 import type { OpenMode } from './Sidebar';
+import { AliasSection } from './AliasSection';
 
 interface ContextPanelProps {
   note: NoteFile;
@@ -24,6 +27,9 @@ interface ContextPanelProps {
   onJumpToLink?: (link: NoteLinkSummary) => void;
   /** Rewrites every [[link]] to `link` in this note so it points at `title`. */
   onFixLink: (link: NoteLinkSummary, title: string) => void;
+  /** Says which note a missing link's name stands for. */
+  onNameLink: (link: NoteLinkSummary) => void;
+  onAliasesChange: (aliases: NoteAlias[]) => void;
   linkAppearance: (targetId: string) => LinkAppearance;
 }
 
@@ -38,6 +44,8 @@ export function ContextPanel({
   noteLinks,
   onJumpToLink,
   onFixLink,
+  onNameLink,
+  onAliasesChange,
   linkAppearance
 }: ContextPanelProps) {
   const { t, count } = useLanguage();
@@ -49,26 +57,42 @@ export function ContextPanel({
     [note, vaultIndex]
   );
 
-  const neighbors = useMemo(() => {
-    const map = new Map<string, { id: string; title: string; isGhost: boolean }>();
-    for (const fl of forwardLinks) {
-      if (fl.targetId === note.id) continue;
-      const targetNote = vaultIndex.notesById.get(fl.targetId);
-      map.set(fl.targetId, { id: fl.targetId, title: targetNote?.title || fl.target, isGhost: !targetNote });
+  const speakers = useMemo(() => {
+    const names = new Set<string>();
+    for (const n of vaultIndex.notesById.values()) {
+      if (n.frontmatter.flow === 'dialogue') n.frontmatter.speakers.forEach((s) => !isDefaultSpeakerName(s) && names.add(s));
     }
+    return Array.from(names).sort((a, b) => a.localeCompare(b));
+  }, [vaultIndex.notesById]);
+
+  // Mentions from the same note are shown together, under one title.
+  const backlinkGroups = useMemo(() => {
+    const groups = new Map<string, { sourceId: string; sourceTitle: string; items: BacklinkMatch[] }>();
     for (const bl of backlinks) {
       if (bl.sourceId === note.id) continue;
-      map.set(bl.sourceId, { id: bl.sourceId, title: bl.sourceTitle, isGhost: false });
+      const group = groups.get(bl.sourceId) ?? { sourceId: bl.sourceId, sourceTitle: bl.sourceTitle, items: [] };
+      if (!group.items.some((item) => item.line === bl.line)) group.items.push(bl);
+      groups.set(bl.sourceId, group);
     }
-    return Array.from(map.values()).slice(0, 8);
-  }, [note.id, forwardLinks, backlinks, vaultIndex.notesById]);
+    return Array.from(groups.values());
+  }, [backlinks, note.id]);
 
-  const isUnconnected = neighbors.length === 0;
+  const isUnconnected =
+    noteLinks.length === 0 && backlinkGroups.length === 0 && !forwardLinks.some((fl) => fl.targetId !== note.id);
 
   return (
     <aside className="nw-context-drawer" aria-label={t('links.title', { title: note.title })}>
       <div className="nw-drawer-header">
         <h2 className="nw-drawer-title">{t('links.title', { title: note.title })}</h2>
+        <button
+          type="button"
+          className="nw-icon-btn"
+          onClick={onOpenFullGraph}
+          title={t('links.fullGraph')}
+          aria-label={t('links.fullGraph')}
+        >
+          <Network size={15} />
+        </button>
         <button
           type="button"
           className="nw-icon-btn"
@@ -105,9 +129,11 @@ export function ContextPanel({
                     >
                       {link.title}
                     </span>
-                    <span className="nw-badge" aria-label={count('links.times', link.ranges.length)}>
-                      {link.ranges.length}
-                    </span>
+                    {link.ranges.length > 1 && (
+                      <span className="nw-badge" aria-label={count('links.times', link.ranges.length)}>
+                        {link.ranges.length}
+                      </span>
+                    )}
                   </button>
                   {!link.exists && (
                     <div className="nw-link-fix">
@@ -129,6 +155,9 @@ export function ContextPanel({
                       <button type="button" className="nw-text-btn" onClick={() => onOpenTarget(link.title)}>
                         {t('links.createCard', { title: link.title })}
                       </button>
+                      <button type="button" className="nw-text-btn" onClick={() => onNameLink(link)}>
+                        {t('alias.ofShort')}
+                      </button>
                     </div>
                   )}
                 </li>
@@ -138,85 +167,50 @@ export function ContextPanel({
         </section>
       )}
 
-      {isUnconnected ? (
+      {(note.frontmatter.flow !== 'dialogue' || note.frontmatter.aliases) && (
+        <AliasSection key={note.id} note={note} speakers={speakers} onChange={onAliasesChange} />
+      )}
+
+      {isUnconnected && (
         <section className="nw-context-section">
           <p className="nw-context-empty">{t('links.emptyIntro')}</p>
           <p className="nw-context-empty">{t('links.emptyHow')}</p>
         </section>
-      ) : (
-        <section className="nw-context-section">
-          <div className="nw-context-heading">
-            <span>
-              <Network size={13} aria-hidden="true" /> {t('links.nearby')}
-            </span>
-            <button type="button" className="nw-text-btn" onClick={onOpenFullGraph}>
-              {t('links.fullGraph')}
-            </button>
-          </div>
-
-          <div className="nw-mini-graph">
-            <svg viewBox="0 0 240 130" className="nw-mini-graph-svg" role="group" aria-label={t('links.nearby')}>
-              {neighbors.map((nb, idx) => {
-                const angle = (idx / Math.max(1, neighbors.length)) * Math.PI * 2 - Math.PI / 2;
-                const x = 120 + Math.cos(angle) * 82;
-                const y = 65 + Math.sin(angle) * 44;
-                const open = () => (nb.isGhost ? onOpenTarget(nb.title) : onOpenNote(nb.id, 'tab'));
-                return (
-                  <g
-                    key={nb.id}
-                    className="nw-graph-node-group"
-                    role="button"
-                    tabIndex={0}
-                    aria-label={nb.isGhost ? t('links.createCard', { title: nb.title }) : nb.title}
-                    onClick={open}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        open();
-                      }
-                    }}
-                  >
-                    <line x1={120} y1={65} x2={x} y2={y} className="nw-graph-edge" />
-                    <circle cx={x} cy={y} r={6} className={`nw-graph-node ${nb.isGhost ? 'is-ghost' : ''}`} />
-                    <text x={x} y={y + 15} textAnchor="middle" className="nw-graph-label">
-                      {nb.title.length > 14 ? `${nb.title.slice(0, 12)}…` : nb.title}
-                    </text>
-                  </g>
-                );
-              })}
-              <circle cx={120} cy={65} r={8.5} className="nw-graph-center-node" />
-              <text x={120} y={84} textAnchor="middle" className="nw-graph-center-label">
-                {note.title.length > 18 ? `${note.title.slice(0, 16)}…` : note.title}
-              </text>
-            </svg>
-          </div>
-        </section>
       )}
 
-      {backlinks.length > 0 && (
+      {backlinkGroups.length > 0 && (
         <section className="nw-context-section">
           <div className="nw-context-heading">
             <span>
-              <Link2 size={13} aria-hidden="true" /> {count('links.incoming', backlinks.length)}
+              <Link2 size={13} aria-hidden="true" /> {count('links.incoming', backlinkGroups.length)}
             </span>
           </div>
           <div className="nw-mention-list">
-            {backlinks.map((bl, idx) => (
-              <button
-                type="button"
-                key={`${bl.sourceId}-${bl.line}-${idx}`}
-                className="nw-mention-card is-button"
-                title={t('links.openAtLine')}
-                onClick={(e) =>
-                  onOpenNote(bl.sourceId, e.shiftKey ? 'split' : 'tab', bl.line)
-                }
-              >
-                <span className="nw-mention-title">
-                  <span>{bl.sourceTitle}</span>
+            {backlinkGroups.map((group) => (
+              <div key={group.sourceId} className="nw-mention-card">
+                <button
+                  type="button"
+                  className="nw-mention-title is-button"
+                  title={t('links.openAtLine')}
+                  onClick={(e) => onOpenNote(group.sourceId, e.shiftKey ? 'split' : 'tab', group.items[0]?.line)}
+                >
+                  <span>{group.sourceTitle}</span>
                   <ArrowUpRight size={12} aria-hidden="true" />
-                </span>
-                <span className="nw-mention-snippet">{bl.snippet}</span>
-              </button>
+                </button>
+                {group.items.map((bl) =>
+                  bl.snippet ? (
+                    <button
+                      type="button"
+                      key={bl.line}
+                      className="nw-mention-snippet is-button"
+                      title={t('links.openAtLine')}
+                      onClick={(e) => onOpenNote(bl.sourceId, e.shiftKey ? 'split' : 'tab', bl.line)}
+                    >
+                      {bl.snippet}
+                    </button>
+                  ) : null
+                )}
+              </div>
             ))}
           </div>
         </section>
@@ -227,7 +221,6 @@ export function ContextPanel({
           <div className="nw-context-heading">
             <span>{t('links.mentions')}</span>
           </div>
-          <p className="nw-context-help">{t('links.mentionsHelp')}</p>
           <div className="nw-mention-list">
             {unlinkedMentions.map((um, idx) => (
               <div key={`${um.sourceId}-${um.from}-${idx}`} className="nw-mention-card">

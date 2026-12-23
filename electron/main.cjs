@@ -91,6 +91,62 @@ async function ensureDirectory(dirPath) {
 }
 
 const ATTACHMENTS_DIR = 'attachments';
+const MAX_FOLDER_DEPTH = 8;
+
+/**
+ * A path inside the notes folder from a relative one ("Công việc/Tuxi.md"). Refuses
+ * anything that would leave the folder ("..", absolute paths) or that Windows cannot name.
+ */
+function resolveInVault(vaultPath, rel) {
+  const parts = String(rel ?? '').split(/[\\/]+/).filter(Boolean);
+  if (parts.some((p) => p === '.' || p === '..' || /[<>:"|?*\u0000-\u001f]/.test(p))) {
+    throw new Error('badPath');
+  }
+  const root = path.resolve(vaultPath);
+  const full = path.resolve(root, ...parts);
+  if (full !== root && !full.toLowerCase().startsWith(root.toLowerCase() + path.sep)) throw new Error('badPath');
+  return full;
+}
+
+/** Folders that hold notes: everything except attachments/ and hidden folders. */
+function isNoteFolder(name, depth) {
+  return !name.startsWith('.') && !(depth === 0 && name.toLowerCase() === ATTACHMENTS_DIR);
+}
+
+/** Every note in the notes folder and its subfolders, and every subfolder (as "a/b"). */
+async function readVaultTree(vaultPath) {
+  const notes = [];
+  const folders = [];
+  const walk = async (dir, rel, depth) => {
+    let entries;
+    try {
+      entries = await fs.readdir(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (depth >= MAX_FOLDER_DEPTH || !isNoteFolder(entry.name, depth)) continue;
+        const sub = rel ? `${rel}/${entry.name}` : entry.name;
+        folders.push(sub);
+        await walk(full, sub, depth + 1);
+      } else if (entry.isFile() && entry.name.toLowerCase().endsWith('.md')) {
+        const [content, stat] = await Promise.all([fs.readFile(full, 'utf8'), fs.stat(full)]);
+        notes.push({
+          filename: entry.name,
+          title: entry.name.replace(/\.md$/i, ''),
+          folder: rel,
+          content,
+          updatedAt: stat.mtimeMs || Date.now()
+        });
+      }
+    }
+  };
+  await walk(vaultPath, '', 0);
+  notes.sort((a, b) => b.updatedAt - a.updatedAt);
+  return { notes, folders };
+}
 const IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg', '.bmp']);
 
 // The app's name everywhere Windows shows it (taskbar grouping, notifications, jump lists),
@@ -197,25 +253,34 @@ app.whenReady().then(() => {
   ipcMain.handle('vault:loadNotes', async () => {
     const cfg = readConfig();
     await ensureDirectory(cfg.vaultPath);
-    const entries = await fs.readdir(cfg.vaultPath, { withFileTypes: true });
-    const notes = [];
-    for (const entry of entries) {
-      if (entry.isFile() && entry.name.toLowerCase().endsWith('.md')) {
-        const fullPath = path.join(cfg.vaultPath, entry.name);
-        const [content, stat] = await Promise.all([
-          fs.readFile(fullPath, 'utf8'),
-          fs.stat(fullPath)
-        ]);
-        notes.push({
-          filename: entry.name,
-          title: entry.name.replace(/\.md$/i, ''),
-          content,
-          updatedAt: stat.mtimeMs || Date.now()
-        });
-      }
-    }
-    notes.sort((a, b) => b.updatedAt - a.updatedAt);
-    return notes;
+    return (await readVaultTree(cfg.vaultPath)).notes;
+  });
+
+  ipcMain.handle('vault:listFolders', async () => {
+    const cfg = readConfig();
+    await ensureDirectory(cfg.vaultPath);
+    return (await readVaultTree(cfg.vaultPath)).folders;
+  });
+
+  ipcMain.handle('vault:createFolder', async (_event, rel) => {
+    const cfg = readConfig();
+    const full = resolveInVault(cfg.vaultPath, rel);
+    if (full === path.resolve(cfg.vaultPath)) throw new Error('badPath');
+    if (fsSync.existsSync(full)) return 'exists';
+    await fs.mkdir(full, { recursive: true });
+    return 'created';
+  });
+
+  // Moves a note file to another folder (or renames it). Never replaces a file.
+  ipcMain.handle('vault:moveNote', async (_event, fromRel, toRel) => {
+    const cfg = readConfig();
+    const from = resolveInVault(cfg.vaultPath, fromRel);
+    const to = resolveInVault(cfg.vaultPath, toRel);
+    if (!/\.md$/i.test(from) || !/\.md$/i.test(to)) throw new Error('notANote');
+    if (from.toLowerCase() !== to.toLowerCase() && fsSync.existsSync(to)) return 'exists';
+    await fs.mkdir(path.dirname(to), { recursive: true });
+    await fs.rename(from, to);
+    return 'moved';
   });
 
   ipcMain.handle('vault:saveNote', async (_event, payload) => {
@@ -227,15 +292,23 @@ app.whenReady().then(() => {
     }
     await ensureDirectory(cfg.vaultPath);
     const safeName = path.basename(payload.filename);
-    const fullPath = path.join(cfg.vaultPath, safeName);
-    await fs.writeFile(fullPath, payload.content, 'utf8');
+    const dir = resolveInVault(cfg.vaultPath, payload.folder);
+    await ensureDirectory(dir);
+    const fullPath = path.join(dir, safeName);
+    // A new or restored note must never replace a file that is already there.
+    try {
+      await fs.writeFile(fullPath, payload.content, { encoding: 'utf8', flag: payload.exclusive ? 'wx' : 'w' });
+    } catch (error) {
+      if (error && error.code === 'EEXIST') throw new Error('exists');
+      throw error;
+    }
     return true;
   });
 
-  ipcMain.handle('vault:deleteNote', async (_event, filename) => {
+  ipcMain.handle('vault:deleteNote', async (_event, relPath) => {
     const cfg = readConfig();
-    const safeName = path.basename(filename);
-    const fullPath = path.join(cfg.vaultPath, safeName);
+    const fullPath = resolveInVault(cfg.vaultPath, relPath);
+    if (!/\.md$/i.test(fullPath)) throw new Error('notANote');
     if (fsSync.existsSync(fullPath)) {
       await fs.unlink(fullPath);
     }
@@ -243,9 +316,10 @@ app.whenReady().then(() => {
   });
 
   // Deleting a note from the app moves the file to the Recycle Bin, so it can be restored.
-  ipcMain.handle('vault:trashNote', async (_event, filename) => {
+  ipcMain.handle('vault:trashNote', async (_event, relPath) => {
     const cfg = readConfig();
-    const fullPath = path.join(cfg.vaultPath, path.basename(filename));
+    const fullPath = resolveInVault(cfg.vaultPath, relPath);
+    if (!/\.md$/i.test(fullPath)) throw new Error('notANote');
     if (fsSync.existsSync(fullPath)) {
       await shell.trashItem(fullPath);
     }

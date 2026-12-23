@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useImperativeHandle, useRef, useState, forwardRef } from 'react';
-import { Compartment, EditorSelection, EditorState } from '@codemirror/state';
-import { closeCompletion } from '@codemirror/autocomplete';
+import { Compartment, EditorSelection, EditorState, Prec } from '@codemirror/state';
+import { acceptCompletion, closeCompletion, completionStatus } from '@codemirror/autocomplete';
 import { EditorView, keymap, placeholder } from '@codemirror/view';
-import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
+import { defaultKeymap, history, historyKeymap, indentLess, indentMore } from '@codemirror/commands';
 import { markdown } from '@codemirror/lang-markdown';
 import {
   Bold,
@@ -27,12 +27,15 @@ import { createWikiAndSlashAutocomplete } from './wikiLinkAutocomplete';
 import {
   livePreviewContextField,
   livePreviewPlugin,
+  skipHiddenLineMarkers,
   updateLivePreviewContext
 } from './livePreviewExtension';
+import { markerLength } from './lineFormat';
 import type { LivePreviewContextData } from './livePreviewExtension';
 import { LINE_TYPES, lineTypeOf, withLineType } from './lineFormat';
 import type { LineType } from './lineFormat';
 import { htmlToMarkdown } from './htmlToMarkdown';
+import { closeWikiLinkEdit } from './wikiLinkClose';
 import { MenuPanel } from '../components/ui/Menu';
 
 export interface HoverLinkInfo {
@@ -76,6 +79,10 @@ interface CodeMirrorEditorProps {
   onChange: (nextBody: string) => void;
   onOpenWikiLink: (target: string, mode: LinkOpenMode, heading?: string) => void;
   onHoverWikiLink?: (info: HoverLinkInfo | null) => void;
+  /** Asks which note a newly typed name stands for; `done` gets the link text or null. */
+  onNameNote?: (name: string, done: (linkText: string | null) => void) => void;
+  /** Right-click on a [[link]]: actions for the note it points to. */
+  onLinkContextMenu?: (target: string, x: number, y: number) => void;
   /** The selected text (for selection counts), or null when nothing is selected. */
   onSelectionText?: (text: string | null) => void;
 }
@@ -122,6 +129,64 @@ function linkAt(view: EditorView, pos: number): { target: string; heading?: stri
   }
   return null;
 }
+
+/** Tab or Enter inside an unfinished `[[name`: close it as a link and keep typing. */
+function closeOpenLink(view: EditorView): boolean {
+  const sel = view.state.selection.main;
+  if (!sel.empty) return false;
+  const edit = closeWikiLinkEdit(view.state.doc.toString(), sel.head);
+  if (!edit) return false;
+  view.dispatch({ changes: { from: edit.from, to: edit.to, insert: edit.insert }, selection: { anchor: edit.cursor } });
+  return true;
+}
+
+const LIST_LINE = /^s*(?:[-*+]|d+[.)])s/;
+
+/**
+ * Tab never moves focus out of the editor by accident: it finishes a [[link]], indents a
+ * list item, or does nothing. Escape then Tab still leaves the editor (CodeMirror's
+ * built-in tab-focus escape), so keyboard users are never trapped.
+ */
+const linkAndTabKeymap = Prec.highest(
+  keymap.of([
+    {
+      key: 'Tab',
+      run(view) {
+        if (completionStatus(view.state) === 'active') return acceptCompletion(view);
+        if (closeOpenLink(view)) return true;
+        if (LIST_LINE.test(view.state.doc.lineAt(view.state.selection.main.head).text)) return indentMore(view);
+        return true;
+      },
+      shift(view) {
+        if (LIST_LINE.test(view.state.doc.lineAt(view.state.selection.main.head).text)) return indentLess(view);
+        return true;
+      }
+    },
+    {
+      // With symbols hidden, Backspace at the start of a heading, list item or quote
+      // removes that line format instead of one hidden character of it.
+      key: 'Backspace',
+      run(view) {
+        const ctx = view.state.field(livePreviewContextField, false);
+        const sel = view.state.selection.main;
+        if (!ctx || ctx.showSource || !sel.empty) return false;
+        const line = view.state.doc.lineAt(sel.head);
+        const len = markerLength(line.text);
+        if (len === 0 || sel.head !== line.from + len) return false;
+        view.dispatch({ changes: { from: line.from, to: line.from + len, insert: '' } });
+        return true;
+      }
+    },
+    {
+      key: 'Enter',
+      run(view) {
+        // With suggestions open, Enter picks one (handled by the autocomplete keymap).
+        if (completionStatus(view.state) === 'active') return false;
+        return closeOpenLink(view);
+      }
+    }
+  ])
+);
 
 /** Wraps the selection in `open`/`close`, or unwraps it when it is already wrapped. */
 function toggleWrap(view: EditorView, open: string, close = open) {
@@ -198,6 +263,8 @@ export const CodeMirrorEditor = forwardRef<CodeMirrorEditorHandle, CodeMirrorEdi
       onChange,
       onOpenWikiLink,
       onHoverWikiLink,
+      onLinkContextMenu,
+      onNameNote,
       onSelectionText
     },
     ref
@@ -215,8 +282,8 @@ export const CodeMirrorEditor = forwardRef<CodeMirrorEditorHandle, CodeMirrorEdi
     const lineTopRef = useRef(0);
     if (lineHandle) lineTopRef.current = lineHandle.top;
 
-    const latestRefs = useRef({ vaultIndex, preview, saveImage, onChange, onOpenWikiLink, onHoverWikiLink, onSelectionText });
-    latestRefs.current = { vaultIndex, preview, saveImage, onChange, onOpenWikiLink, onHoverWikiLink, onSelectionText };
+    const latestRefs = useRef({ vaultIndex, preview, saveImage, onChange, onOpenWikiLink, onHoverWikiLink, onLinkContextMenu, onNameNote, onSelectionText });
+    latestRefs.current = { vaultIndex, preview, saveImage, onChange, onOpenWikiLink, onHoverWikiLink, onLinkContextMenu, onNameNote, onSelectionText };
 
     useImperativeHandle(ref, () => ({
       scrollToLine(lineNumber: number) {
@@ -314,6 +381,14 @@ export const CodeMirrorEditor = forwardRef<CodeMirrorEditorHandle, CodeMirrorEdi
             return true;
           }
           return false;
+        },
+        contextmenu(event) {
+          const targetEl = (event.target as HTMLElement | null)?.closest<HTMLElement>('[data-link-target]');
+          if (!targetEl?.dataset.linkTarget || !latestRefs.current.onLinkContextMenu) return false;
+          event.preventDefault();
+          latestRefs.current.onHoverWikiLink?.(null);
+          latestRefs.current.onLinkContextMenu(targetEl.dataset.linkTarget, event.clientX, event.clientY);
+          return true;
         },
         mouseover(event) {
           if (!latestRefs.current.onHoverWikiLink) return false;
@@ -426,6 +501,7 @@ export const CodeMirrorEditor = forwardRef<CodeMirrorEditorHandle, CodeMirrorEdi
           : undefined,
         extensions: [
           history(),
+          linkAndTabKeymap,
           appKeymap,
           keymap.of([...defaultKeymap, ...historyKeymap]),
           markdown(),
@@ -434,6 +510,7 @@ export const CodeMirrorEditor = forwardRef<CodeMirrorEditorHandle, CodeMirrorEdi
           createAutoPairExtension(),
           livePreviewContextField,
           livePreviewPlugin,
+          skipHiddenLineMarkers,
           domEvents,
           EditorView.updateListener.of((update) => {
             if (update.docChanged) latestRefs.current.onChange(update.state.doc.toString());
@@ -485,7 +562,10 @@ export const CodeMirrorEditor = forwardRef<CodeMirrorEditorHandle, CodeMirrorEdi
           EditorState.phrases.of({ Completions: t('editor.completions') }),
           EditorView.contentAttributes.of({ 'aria-label': t('editor.label') }),
           placeholder(placeholderText ?? t('editor.placeholder')),
-          createWikiAndSlashAutocomplete({ getVaultIndex: () => latestRefs.current.vaultIndex }, locale, t)
+          createWikiAndSlashAutocomplete({
+            getVaultIndex: () => latestRefs.current.vaultIndex,
+            onNameNote: (name, done) => latestRefs.current.onNameNote?.(name, done)
+          }, locale, t)
         ])
       });
     }, [noteId, locale, t, placeholderText]);

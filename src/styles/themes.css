@@ -36,6 +36,7 @@
 /* Default Theme: Blush Minimal (Soft Sakura / Rose Pink Light) */
 [data-theme='blush-minimal'],
 :root {
+  color-scheme: light;
   --bg-canvas: #fffbfd;
   --bg-sidebar: #faf0f5;
   --bg-elevated: #ffffff;
@@ -51,7 +52,9 @@
   --text-muted: #846572;
   --danger: #b42346;
   --danger-strong: #a3213f;
+  --on-danger: #ffffff;
   --toast-action: #ffb3cf;
+  --backdrop-bg: rgba(43, 29, 35, 0.35);
 
   --accent: #de5488;
   --on-accent: #ffffff;
@@ -68,6 +71,7 @@
 
 /* Secondary Theme: Velvet Rose (Cozy Dark Pink Minimal) */
 [data-theme='velvet-rose'] {
+  color-scheme: dark;
   --bg-canvas: #191316;
   --bg-sidebar: #21191d;
   --bg-elevated: #281e23;
@@ -83,7 +87,9 @@
   --text-muted: #9d8290;
   --danger: #ff8fa8;
   --danger-strong: #a3213f;
+  --on-danger: #191316;
   --toast-action: #b8336a;
+  --backdrop-bg: rgba(0, 0, 0, 0.5);
 
   --accent: #f078a5;
   --on-accent: #1f1519;
@@ -218,7 +224,6 @@ textarea {
   color: var(--text-primary);
   font-size: var(--fs-xs);
   font-weight: 550;
-  cursor: pointer;
   transition: background var(--transition-fast), color var(--transition-fast);
 }
 
@@ -289,7 +294,6 @@ textarea {
   color: inherit;
   font: inherit;
   text-align: left;
-  cursor: pointer;
 }
 
 .nw-note-row:hover {
@@ -336,7 +340,6 @@ textarea {
   background: transparent;
   color: var(--text-secondary);
   font-size: var(--fs-xs);
-  cursor: pointer;
   padding: 4px 6px;
   border-radius: var(--radius-sm);
   max-width: 155px;
@@ -482,7 +485,6 @@ textarea {
   font-size: var(--fs-xs);
   padding: 3px 10px;
   border-radius: var(--radius-pill);
-  cursor: pointer;
 }
 
 .nw-add-speaker-btn:hover {
@@ -532,7 +534,6 @@ textarea {
   border: none;
   font-size: var(--fs-xs);
   font-weight: 650;
-  cursor: pointer;
   flex-shrink: 0;
   margin-top: 2px;
 }
@@ -583,7 +584,6 @@ textarea {
   background: var(--bg-pill);
   padding: 1px 8px;
   border-radius: var(--radius-pill);
-  cursor: pointer;
 }
 
 .nw-turn-textarea {
@@ -636,7 +636,6 @@ textarea {
   border-radius: var(--radius-sm);
   font-size: var(--fs-sm);
   color: var(--text-primary);
-  cursor: pointer;
   text-align: left;
 }
 
@@ -667,8 +666,14 @@ textarea {
   overflow: visible !important;
 }
 
+/* CodeMirror's light theme sets a black caret with a stronger selector; keep the accent. */
+.cm-content,
+input,
+textarea {
+  caret-color: var(--accent) !important;
+}
+
 .cm-content {
-  caret-color: var(--accent);
   padding: 4px 0 !important;
 }
 
@@ -718,7 +723,6 @@ textarea {
   padding: 0 7px;
   border-radius: var(--radius-pill);
   font-weight: 550;
-  cursor: pointer;
   transition: background var(--transition-fast);
 }
 
@@ -803,7 +807,6 @@ textarea {
   color: var(--accent);
   font-size: var(--fs-xs);
   font-weight: 600;
-  cursor: pointer;
   transition: background var(--transition-fast);
 }
 
@@ -823,7 +826,6 @@ textarea {
   color: #c83254;
   font-weight: 600;
   font-size: var(--fs-xs);
-  cursor: pointer;
   padding: 0;
   text-decoration: underline;
 }
@@ -902,10 +904,6 @@ textarea {
   stroke-width: 1.2;
 }
 
-.nw-graph-node-group {
-  cursor: pointer;
-}
-
 .nw-graph-node {
   fill: var(--accent-lilac);
 }
@@ -943,7 +941,6 @@ textarea {
   border: 1px solid var(--border-hairline);
   border-radius: var(--radius-sm);
   padding: 8px 10px;
-  cursor: pointer;
   transition: border-color var(--transition-fast);
 }
 
@@ -976,7 +973,6 @@ textarea {
   font: inherit;
   color: inherit;
   text-align: left;
-  cursor: pointer;
 }
 
 .nw-mention-source:hover {
@@ -991,6 +987,38 @@ textarea {
   line-height: 1.45;
 }
 
+/* One card per note that mentions this one: the title, then each place it does. */
+.nw-mention-title.is-button,
+.nw-mention-snippet.is-button {
+  width: 100%;
+  border: none;
+  background: transparent;
+  padding: 0;
+  font-family: inherit;
+  text-align: left;
+}
+
+.nw-mention-title.is-button {
+  gap: 6px;
+}
+
+.nw-mention-title.is-button:hover span {
+  text-decoration: underline;
+}
+
+.nw-mention-snippet.is-button {
+  padding: 3px 0;
+  border-top: 1px solid var(--border-hairline);
+}
+
+.nw-mention-title.is-button + .nw-mention-snippet.is-button {
+  border-top: none;
+}
+
+.nw-mention-snippet.is-button:hover {
+  color: var(--text-primary);
+}
+
 .nw-link-action-btn {
   border: none;
   background: var(--accent-soft);
@@ -999,7 +1027,6 @@ textarea {
   font-weight: 600;
   padding: 2px 8px;
   border-radius: var(--radius-pill);
-  cursor: pointer;
 }
 
 /* First-Run Guided Welcome Onboarding */
@@ -1089,7 +1116,6 @@ textarea {
   border: none;
   background: transparent;
   color: var(--text-secondary);
-  cursor: pointer;
   transition: background var(--transition-fast), color var(--transition-fast);
 }
 
@@ -1111,7 +1137,6 @@ textarea {
   color: #ffffff;
   font-size: var(--fs-sm);
   font-weight: 600;
-  cursor: pointer;
   transition: background var(--transition-fast);
 }
 
@@ -1130,7 +1155,6 @@ textarea {
   background: transparent;
   font-size: var(--fs-sm);
   font-weight: 500;
-  cursor: pointer;
 }
 
 .nw-btn-ghost:hover {
@@ -1143,7 +1167,6 @@ textarea {
   color: var(--accent);
   font-size: var(--fs-xs);
   font-weight: 600;
-  cursor: pointer;
 }
 
 .nw-flow-badge {
@@ -1208,7 +1231,7 @@ textarea {
   position: fixed;
   inset: 0;
   z-index: 80;
-  background: rgba(43, 29, 35, 0.35);
+  background: var(--backdrop-bg);
   backdrop-filter: blur(3px);
   display: flex;
   align-items: flex-start;
@@ -1282,7 +1305,6 @@ textarea {
   justify-content: space-between;
   padding: 8px 10px;
   border-radius: var(--radius-sm);
-  cursor: pointer;
 }
 
 .nw-qs-item.is-selected {
@@ -1332,23 +1354,12 @@ textarea {
   border: 1px solid var(--border-focus);
   background: var(--bg-canvas);
   font-size: var(--fs-xs);
-  cursor: pointer;
 }
 
-/* Settings Modal */
+/* Settings Modal (layout rules are in the "Settings" section further down) */
 .nw-settings-body {
-  padding: 16px 18px 20px;
   display: flex;
   flex-direction: column;
-  gap: 16px;
-}
-
-.nw-setting-label {
-  display: block;
-  font-size: var(--fs-xs);
-  font-weight: 600;
-  color: var(--text-secondary);
-  margin-bottom: 8px;
 }
 
 .nw-segmented {
@@ -1363,7 +1374,6 @@ textarea {
   border: 1px solid var(--border-hairline);
   background: var(--bg-canvas);
   font-size: var(--fs-sm);
-  cursor: pointer;
 }
 
 .nw-seg-btn.is-active {
@@ -1373,22 +1383,6 @@ textarea {
   font-weight: 600;
 }
 
-.nw-setting-row {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.nw-setting-row label {
-  display: flex;
-  justify-content: space-between;
-  font-size: var(--fs-sm);
-  color: var(--text-secondary);
-}
-
-.nw-setting-row input[type='range'] {
-  accent-color: var(--accent);
-}
 
 /* Full Graph Modal */
 .nw-graph-modal {
@@ -1414,10 +1408,6 @@ textarea {
 .nw-full-edge.is-dimmed,
 .nw-full-node-group.is-dimmed {
   opacity: 0.2;
-}
-
-.nw-full-node-group {
-  cursor: pointer;
 }
 
 .nw-full-node.is-context {
@@ -1558,7 +1548,6 @@ textarea {
   color: inherit;
   font: inherit;
   font-size: var(--fs-sm);
-  cursor: pointer;
   text-align: left;
 }
 
@@ -1597,7 +1586,6 @@ textarea {
   border-radius: 6px;
   background: transparent;
   color: var(--text-muted);
-  cursor: pointer;
   opacity: 0;
 }
 
@@ -1630,10 +1618,9 @@ textarea {
   border-radius: var(--radius-pill);
   border: none;
   background: var(--danger);
-  color: #ffffff;
+  color: var(--on-danger);
   font-size: var(--fs-sm);
   font-weight: 600;
-  cursor: pointer;
 }
 
 .nw-btn-danger:hover {
@@ -1647,7 +1634,6 @@ textarea {
 .nw-btn-primary:disabled,
 .nw-btn-ghost:disabled {
   opacity: 0.55;
-  cursor: default;
 }
 
 .nw-save-retry-btn {
@@ -1699,7 +1685,6 @@ textarea {
   border-radius: 4px;
   background: transparent;
   color: var(--text-muted);
-  cursor: pointer;
 }
 
 .nw-note-row-more {
@@ -1712,7 +1697,6 @@ textarea {
   border-radius: 6px;
   background: transparent;
   color: var(--text-muted);
-  cursor: pointer;
   opacity: 0;
 }
 
@@ -1779,7 +1763,6 @@ textarea {
   font: inherit;
   font-size: var(--fs-md);
   font-weight: 600;
-  cursor: pointer;
 }
 
 .nw-split-title span {
@@ -1824,7 +1807,6 @@ textarea {
   border-radius: 7px;
   background: transparent;
   color: var(--bg-canvas);
-  cursor: pointer;
 }
 
 .nw-selection-toolbar button:hover {
@@ -1863,7 +1845,6 @@ textarea {
   font: inherit;
   font-size: var(--fs-sm);
   text-align: left;
-  cursor: pointer;
 }
 
 .nw-menu-item:hover,
@@ -1880,7 +1861,6 @@ textarea {
 
 .nw-menu-item:disabled {
   opacity: 0.45;
-  cursor: default;
   background: transparent;
 }
 
@@ -1934,7 +1914,6 @@ textarea {
   font: inherit;
   font-size: var(--fs-sm);
   text-align: left;
-  cursor: pointer;
 }
 
 .nw-select:hover,
@@ -1977,7 +1956,6 @@ textarea {
   font: inherit;
   font-size: var(--fs-xs);
   font-weight: 600;
-  cursor: pointer;
   white-space: nowrap;
 }
 
@@ -2089,7 +2067,6 @@ textarea {
   color: var(--toast-action);
   font: inherit;
   font-weight: 700;
-  cursor: pointer;
 }
 
 .nw-toast.is-error .nw-toast-action {
@@ -2107,7 +2084,6 @@ textarea {
   background: transparent;
   color: inherit;
   opacity: 0.75;
-  cursor: pointer;
 }
 
 /* ---- Onboarding --------------------------------------------------------------------- */
@@ -2165,7 +2141,6 @@ textarea {
   color: var(--text-primary);
   font: inherit;
   text-align: left;
-  cursor: pointer;
 }
 
 .nw-onboard-option:hover {
@@ -2232,8 +2207,8 @@ textarea {
 .nw-setting-section {
   display: flex;
   flex-direction: column;
-  gap: var(--sp-3);
-  padding: var(--sp-4) 0;
+  gap: 16px;
+  padding: 24px 0;
   border-bottom: 1px solid var(--border-hairline);
 }
 
@@ -2251,6 +2226,7 @@ textarea {
 }
 
 .nw-setting-row {
+  display: flex;
   flex-direction: row;
   flex-wrap: wrap;
   align-items: center;
@@ -2261,7 +2237,26 @@ textarea {
 .nw-setting-row.is-range {
   flex-direction: column;
   align-items: stretch;
-  gap: 6px;
+  gap: 8px;
+}
+
+.nw-setting-row label {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  font-size: var(--fs-sm);
+  color: var(--text-primary);
+}
+
+.nw-setting-row input[type='range'] {
+  accent-color: var(--accent);
+}
+
+/* A short hint next to a setting's name, e.g. "(Ctrl + / −)". */
+.nw-setting-hint {
+  margin-left: 6px;
+  font-weight: 400;
+  color: var(--text-muted);
 }
 
 .nw-setting-label {
@@ -2449,30 +2444,8 @@ textarea {
 
 /* =====================================================================================
    v0.4 layer — full-height sidebar, Home, footer counts, line formats, link styles,
-   theme colours and the shared cursor rule.
+   and theme colours.
    ===================================================================================== */
-
-/* ---- Pointer cursor on everything you can press -------------------------------------- */
-button:not(:disabled),
-[role='button'],
-[role='tab'],
-[role='option'],
-[role='menuitem'],
-[role='menuitemcheckbox'],
-[role='radio'],
-summary,
-select,
-input[type='checkbox'],
-input[type='range'],
-input[type='color'],
-label.nw-swatch,
-.cm-wikilink-pill {
-  cursor: pointer;
-}
-
-button:disabled {
-  cursor: default;
-}
 
 /* ---- Window layout: full-height sidebar | tabs + content -------------------------------- */
 .nw-shell {
@@ -2516,7 +2489,6 @@ button:disabled {
   margin: 0 -3px 0 -2px;
   flex-shrink: 0;
   z-index: 5;
-  cursor: col-resize;
   background: linear-gradient(var(--border-hairline), var(--border-hairline)) center / 1px 100% no-repeat;
 }
 
@@ -2833,6 +2805,31 @@ button:disabled {
 .nw-stats td + td,
 .nw-stats th + th {
   padding-left: var(--sp-4);
+}
+
+.nw-stats thead th.is-title {
+  text-align: left;
+}
+
+/* ---- Scrollbars: thin, rounded, in the theme's colours --------------------------------
+   Chromium ignores these when `scrollbar-width`/`scrollbar-color` are set, so don't add them. */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: var(--border-focus);
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--text-muted);
 }
 
 .nw-shortcuts dl {
@@ -3321,4 +3318,582 @@ button:disabled {
 .nw-license-text:focus-visible {
   outline: 2px solid var(--border-focus);
   outline-offset: 2px;
+}
+
+/* ---- Round 3: one search box, pins, excerpts, Home row menus ---------------------------- */
+.nw-sidebar-search {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+}
+
+.nw-sidebar-search input::-webkit-search-cancel-button {
+  display: none;
+}
+
+.nw-note-row-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.nw-note-row-text .nw-note-row-title {
+  flex: none;
+}
+
+.nw-note-row-excerpt {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-xs);
+  font-weight: 400;
+  color: var(--text-muted);
+}
+
+.nw-note-row-pin {
+  flex-shrink: 0;
+  color: var(--text-muted);
+}
+
+.nw-home-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.nw-home-row .nw-home-note {
+  flex: 1;
+  min-width: 0;
+}
+
+.nw-home-more {
+  opacity: 0;
+}
+
+.nw-home-row:hover .nw-home-more,
+.nw-home-row:focus-within .nw-home-more,
+.nw-home-more[aria-expanded='true'] {
+  opacity: 1;
+}
+
+.nw-home-note-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.nw-home-note-title svg {
+  color: var(--text-muted);
+}
+
+/* ---- Link style picker at the top of a note -------------------------------------------- */
+button.nw-group-picker {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--fs-xs);
+}
+
+button.nw-group-picker:hover,
+button.nw-group-picker[aria-expanded='true'] {
+  border-color: var(--border-hairline);
+  background: var(--bg-pill);
+}
+
+.nw-style-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.nw-style-popover {
+  width: min(380px, calc(100vw - 24px));
+  max-width: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+
+.nw-style-options {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.nw-style-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  padding: 6px 8px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  text-align: left;
+}
+
+.nw-style-option:hover,
+.nw-style-option:focus-visible {
+  background: var(--bg-pill);
+}
+
+.nw-style-option.is-active {
+  background: var(--bg-active);
+}
+
+.nw-style-edit {
+  padding-top: var(--sp-2);
+  border-top: 1px solid var(--border-hairline);
+}
+
+.nw-style-edit-title {
+  margin: 0 0 4px;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.nw-style-edit .nw-link-style-row {
+  border-bottom: none;
+  padding: 0;
+}
+
+.nw-style-popover .nw-path-row .nw-field-error,
+.nw-setting-section .nw-path-row .nw-field-error {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+.nw-menu-item:disabled .nw-menu-text {
+  font-size: var(--fs-2xs);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.nw-font-folder-row .nw-path-row {
+  flex: 1 1 100%;
+}
+
+/* ---- Line between two notes side by side: drag to share the width ------------------------ */
+.nw-split-resizer {
+  width: 7px;
+  margin: 0 -3px;
+  flex-shrink: 0;
+  z-index: 5;
+  background: linear-gradient(var(--border-hairline), var(--border-hairline)) center / 1px 100% no-repeat;
+}
+
+.nw-split-resizer:hover,
+.nw-split-resizer:focus-visible {
+  outline: none;
+  background: linear-gradient(var(--accent), var(--accent)) center / 2px 100% no-repeat;
+}
+
+.nw-split-resizer + .nw-sheet-pane.is-secondary {
+  border-left: none;
+}
+
+/* ---- Dialogue speakers linked to a note ------------------------------------------------- */
+.nw-speaker-chip-wrap {
+  display: inline-flex;
+}
+
+.nw-speaker-chip.is-linked {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.nw-speaker-link-popover {
+  width: min(300px, calc(100vw - 24px));
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+
+.nw-speaker-link-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-primary);
+}
+
+/* ---- Pictures: toolbar, caption and lightbox (#10) ------------------------------------- */
+.cm-md-image {
+  position: relative;
+}
+
+.cm-md-image img {
+  max-height: none;
+}
+
+.cm-md-image.is-missing::after {
+  content: attr(data-missing);
+  display: block;
+  padding: 8px 10px;
+  font-size: var(--fs-xs);
+  color: var(--text-muted);
+}
+
+.cm-md-image-toolbar {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-float);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--transition-fast);
+}
+
+.cm-md-image:hover .cm-md-image-toolbar,
+.cm-md-image:focus-within .cm-md-image-toolbar {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.cm-md-image-toolbar button {
+  min-width: 26px;
+  height: 24px;
+  padding: 0 6px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--ui-font);
+  font-size: var(--fs-2xs);
+  font-weight: 600;
+  line-height: 1;
+}
+
+.cm-md-image-toolbar button:hover,
+.cm-md-image-toolbar button:focus-visible {
+  background: var(--bg-pill);
+  color: var(--accent);
+  outline: none;
+}
+
+.cm-md-image-toolbar button[aria-pressed='true'] {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.cm-md-image-caption,
+.cm-md-image-caption-input {
+  display: block;
+  margin-top: 4px;
+  font-family: var(--ui-font);
+  font-size: var(--fs-xs);
+  color: var(--text-secondary);
+  text-align: center;
+}
+
+.cm-md-image-caption:empty {
+  display: none;
+}
+
+.cm-md-image-caption-input {
+  width: 100%;
+  padding: 3px 6px;
+  border: 1px solid var(--border-focus);
+  border-radius: 6px;
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  outline: none;
+}
+
+.nw-lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 300;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  background: rgba(10, 6, 8, 0.86);
+  outline: none;
+}
+
+.nw-lightbox img {
+  max-width: 92vw;
+  max-height: 86vh;
+  border-radius: 6px;
+  transition: transform 0.08s linear;
+  user-select: none;
+}
+
+.nw-lightbox-bar {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  display: flex;
+  gap: 6px;
+}
+
+.nw-lightbox-bar button {
+  width: 34px;
+  height: 34px;
+  border: none;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+  font-size: 18px;
+  line-height: 1;
+}
+
+.nw-lightbox-bar button:hover,
+.nw-lightbox-bar button:focus-visible {
+  background: rgba(255, 255, 255, 0.28);
+  outline: none;
+}
+
+.nw-lightbox-caption {
+  position: absolute;
+  bottom: 18px;
+  left: 50%;
+  transform: translateX(-50%);
+  margin: 0;
+  color: #f3e9ee;
+  font-size: var(--fs-sm);
+}
+
+/* ---- Folders in the note list (#8) ------------------------------------------------------ */
+.nw-note-list.is-drop {
+  outline: 2px dashed var(--border-focus);
+  outline-offset: -2px;
+  border-radius: var(--radius-sm);
+}
+
+.nw-folder-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding-right: 6px;
+  border-radius: var(--radius-sm);
+}
+
+.nw-folder-row:hover {
+  background: var(--bg-pill);
+}
+
+.nw-folder-row.is-drop {
+  background: var(--bg-active);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.nw-folder-toggle {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  text-align: left;
+}
+
+.nw-folder-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nw-folder-count {
+  font-size: var(--fs-2xs);
+  font-weight: 500;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.nw-folder-row .nw-note-row-more {
+  opacity: 0;
+}
+
+.nw-folder-row:hover .nw-note-row-more,
+.nw-folder-row:focus-within .nw-note-row-more,
+.nw-folder-row .nw-note-row-more[aria-expanded='true'] {
+  opacity: 1;
+}
+
+.nw-new-folder {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  color: var(--text-muted);
+}
+
+.nw-new-folder .nw-minimal-input {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+}
+
+.nw-create-row {
+  grid-template-columns: 1fr 1fr auto;
+}
+
+.nw-note-row[draggable='true'] {
+  -webkit-user-drag: element;
+}
+
+.nw-move-modal {
+  max-width: 420px;
+}
+
+.nw-move-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 46vh;
+  overflow-y: auto;
+  padding: 8px 12px;
+}
+
+.nw-move-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--fs-sm);
+  text-align: left;
+}
+
+.nw-move-option span {
+  flex: 1;
+}
+
+.nw-move-option:hover,
+.nw-move-option:focus-visible {
+  background: var(--bg-pill);
+  outline: none;
+}
+
+.nw-move-option.is-current {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.nw-move-new {
+  padding: 8px 20px 18px;
+  border-top: 1px solid var(--border-hairline);
+}
+
+/* The two create buttons share the row with the new-folder button. */
+.nw-create-row > .nw-create-pill {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ---- Other names ---------------------------------------------------------------------- */
+.nw-suggest-detail {
+  margin-left: auto;
+  padding-left: 10px;
+  font-size: var(--fs-2xs);
+  font-weight: 400;
+  color: var(--text-muted);
+}
+
+.nw-alias-search {
+  padding: 14px 20px 6px;
+}
+
+.nw-alias-search .nw-minimal-input,
+.nw-alias-form .nw-minimal-input {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.nw-alias-only {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 20px 16px;
+  border-top: 1px solid var(--border-hairline);
+  font-size: var(--fs-sm);
+  color: var(--text-primary);
+}
+
+.nw-alias-only input {
+  accent-color: var(--accent);
+}
+
+.nw-alias-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 0 2px 6px;
+  font-size: var(--fs-sm);
+  color: var(--text-primary);
+}
+
+.nw-alias-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.nw-alias-form {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: var(--fs-xs);
+  color: var(--text-secondary);
+}
+
+.nw-alias-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+/* ---- Mouse pointer: always the plain Windows arrow, and the I-beam only where you type --------- */
+:root {
+  cursor: default;
+}
+
+a,
+.cm-content :is(.cm-wikilink-pill, button, img, input[type='checkbox']) {
+  cursor: default;
+}
+
+.cm-content {
+  cursor: text;
+}
+
+/* CodeMirror's own styles ask for a hand here. */
+.cm-tooltip-autocomplete li,
+.cm-tooltip-autocomplete completion-section,
+.cm-foldPlaceholder,
+.cm-foldGutter span {
+  cursor: default !important;
 }

@@ -100,6 +100,37 @@ const alpha = (hex: string, a: number) => {
 
 export type ThemeTokens = Record<string, string>;
 
+/** Delete buttons stay red so they read as dangerous, whatever the accent. */
+const DANGER_HUE = 18;
+
+/**
+ * Tokens shared by both modes: the delete colour and its text, the error toast, the action
+ * on the dark/light toast, two companion hues and the dialog backdrop. Every text/background
+ * pair here meets WCAG AA (4.5:1).
+ */
+function supportTokens(mode: ThemeMode, h: number, canvas: string, toastBg: string, textPrimary: string): ThemeTokens {
+  const light = mode === 'light';
+  const danger = readable(light ? 0.5 : 0.75, 0.17, DANGER_HUE, [canvas], 4.5, mode);
+  const onDanger = contrast('#ffffff', danger) >= 4.5 ? '#ffffff' : canvas;
+  // The error toast always carries white text.
+  const dangerStrong = readable(0.5, 0.17, DANGER_HUE, ['#ffffff'], 4.5, 'light');
+  // The toast is the opposite of the page (dark on light), so its action uses the other mode.
+  const toastAction = readable(light ? 0.82 : 0.45, 0.12, h, [toastBg], 4.5, light ? 'dark' : 'light');
+  const lilac = readable(light ? 0.55 : 0.75, 0.09, (h + 300) % 360, [canvas], 4.5, mode);
+  const peach = readable(light ? 0.6 : 0.8, 0.12, (h + 40) % 360, [canvas], 3, mode);
+  return {
+    danger,
+    'danger-strong': dangerStrong,
+    'on-danger': onDanger,
+    'toast-action': toastAction,
+    'accent-lilac': lilac,
+    'accent-lilac-soft': alpha(lilac, light ? 0.13 : 0.16),
+    'accent-peach': peach,
+    'accent-peach-soft': alpha(peach, light ? 0.13 : 0.16),
+    'backdrop-bg': light ? alpha(textPrimary, 0.35) : 'rgba(0, 0, 0, 0.5)'
+  };
+}
+
 /**
  * All colour tokens for a light or dark theme built around one accent colour.
  * Keys are CSS custom property names without the leading dashes.
@@ -118,7 +149,9 @@ export function buildTheme(mode: ThemeMode, accentHex: string): ThemeTokens {
     const pill = n(0.945, 0.025);
     const accentColour = readable(Math.min(Math.max(accent.L, 0.45), 0.62), Math.min(accent.C, 0.19), h, [canvas, sidebar], 4.5, 'light');
     const a = toOklch(accentColour);
+    const textPrimary = readable(0.24, 0.02, h, [canvas, sidebar, pill], 12, 'light');
     return {
+      ...supportTokens('light', h, canvas, textPrimary, textPrimary),
       'bg-canvas': canvas,
       'bg-sidebar': sidebar,
       'bg-elevated': elevated,
@@ -127,7 +160,7 @@ export function buildTheme(mode: ThemeMode, accentHex: string): ThemeTokens {
       'bg-active': n(0.905, 0.06),
       'border-hairline': n(0.925, 0.018),
       'border-focus': n(0.8, 0.07),
-      'text-primary': readable(0.24, 0.02, h, [canvas, sidebar, pill], 12, 'light'),
+      'text-primary': textPrimary,
       'text-secondary': readable(0.42, 0.03, h, [canvas, sidebar, pill], 6, 'light'),
       'text-muted': readable(0.53, 0.03, h, [canvas, sidebar, pill], 4.5, 'light'),
       accent: accentColour,
@@ -145,7 +178,9 @@ export function buildTheme(mode: ThemeMode, accentHex: string): ThemeTokens {
   const pill = n(0.27, 0.02);
   const accentColour = readable(Math.max(accent.L, 0.72), Math.min(accent.C, 0.16), h, [canvas, sidebar, elevated], 4.5, 'dark');
   const a = toOklch(accentColour);
+  const textPrimary = readable(0.95, 0.01, h, [canvas, sidebar, pill], 12, 'dark');
   return {
+    ...supportTokens('dark', h, canvas, textPrimary, textPrimary),
     'bg-canvas': canvas,
     'bg-sidebar': sidebar,
     'bg-elevated': elevated,
@@ -154,7 +189,7 @@ export function buildTheme(mode: ThemeMode, accentHex: string): ThemeTokens {
     'bg-active': n(0.34, 0.05),
     'border-hairline': n(0.28, 0.015),
     'border-focus': n(0.48, 0.07),
-    'text-primary': readable(0.95, 0.01, h, [canvas, sidebar, pill], 12, 'dark'),
+    'text-primary': textPrimary,
     'text-secondary': readable(0.82, 0.025, h, [canvas, sidebar, pill], 6, 'dark'),
     'text-muted': readable(0.68, 0.025, h, [canvas, sidebar, pill], 4.5, 'dark'),
     accent: accentColour,

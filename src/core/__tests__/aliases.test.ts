@@ -1,0 +1,94 @@
+import { describe, expect, it } from 'vitest';
+import {
+  buildVaultIndex,
+  createNoteObject,
+  findUnlinkedMentions,
+  resolveNoteId,
+  updateNoteBody,
+  updateNoteFrontmatter
+} from '../vaultIndexer';
+import { addAlias, isKnownName, linkCandidates } from '../aliases';
+
+const named = (title: string, aliases: Array<[string, ...string[]]>) =>
+  createNoteObject(title, 'Nhân vật.', { flow: 'context', aliases: aliases.map(([name, ...by]) => ({ name, by })) });
+
+describe('other names in the file', () => {
+  it('round-trips names and who uses them', () => {
+    const note = named('Lan Chi', [['chị Hai', 'Minh', 'Đức'], ['cô Lan'], ['Hai, "Út"', 'Minh'], ['123'], ['a: b']]);
+    expect(note.content).toContain('aliases: [chị Hai, cô Lan, "Hai, \\"Út\\"", "123", "a: b"]');
+    expect(note.content).toContain('aliasBy: [chị Hai=Minh, chị Hai=Đức, ');
+    const again = createNoteObject('Lan Chi', note.content);
+    expect(again.frontmatter.aliases).toEqual(note.frontmatter.aliases);
+    expect(again.content).toBe(note.content);
+  });
+
+  it('reads every way Obsidian writes aliases, without losing one', () => {
+    const read = (yaml: string) => createNoteObject('Lan', `---\n${yaml}\n---\nX`).frontmatter.aliases?.map((a) => a.name);
+    expect(read('aliases:\n  - chị Hai\n  - "Lan, út"\n  - \'d\'\'Arc\'')).toEqual(['chị Hai', 'Lan, út', "d'Arc"]);
+    expect(read('aliases:\n- chị Hai\n- a: b')).toEqual(['chị Hai', 'a: b']);
+    expect(read('aliases: [chị Hai,\n  cô Lan]')).toEqual(['chị Hai', 'cô Lan']);
+    expect(read('aliases: chị Hai')).toEqual(['chị Hai']);
+    expect(read('aliases: []')).toBeUndefined();
+    expect(read('aliases:')).toBeUndefined();
+  });
+
+  it('keeps names through edits, and a comment inside the list', () => {
+    let note = createNoteObject('Lan', '---\naliases:\n  - chị Hai\n  # nhớ hỏi lại\n---\nX');
+    note = updateNoteFrontmatter(updateNoteBody(note, 'Y'), { pinned: true });
+    expect(note.content).toContain('aliases: [chị Hai]');
+    expect(note.content).toContain('# nhớ hỏi lại');
+  });
+});
+
+describe('links by another name', () => {
+  const lan = named('Lan Chi', [['chị Hai', 'Minh'], ['cô Lan']]);
+  const thu = named('Bà Thu', [['chị Hai', 'Đức'], ['Lan Chi']]);
+  const index = buildVaultIndex([lan, thu]);
+
+  it('leads to the one note that has the name; titles win, shared names lead nowhere', () => {
+    expect(resolveNoteId(index, 'Cô Lan')).toBe(lan.id);
+    expect(resolveNoteId(index, 'Lan Chi')).toBe(lan.id);
+    expect(resolveNoteId(index, 'chị Hai')).toBeUndefined();
+  });
+
+  it('counts a plain [[other name]] as a link, not a missing note', () => {
+    const source = createNoteObject('Chương 1', 'Gặp [[cô Lan]].');
+    const withSource = buildVaultIndex([lan, thu, source]);
+    expect(withSource.backlinks.get(lan.id)).toHaveLength(1);
+    expect(withSource.ghostTargets.size).toBe(0);
+  });
+
+  it('puts the name the speaker uses first', () => {
+    const top = (speaker?: string, linked?: string) => linkCandidates(index, 'chị hai', speaker, linked)[0];
+    expect(top('Minh').linkText).toBe('Lan Chi|chị Hai');
+    expect(top('Đức').linkText).toBe('Bà Thu|chị Hai');
+    const minh = createNoteObject('Minh', '');
+    expect(linkCandidates(buildVaultIndex([thu, lan, minh]), 'chị hai', 'M.', 'Minh')[0].note.id).toBe(lan.id);
+    expect(linkCandidates(index, 'chị hai')).toHaveLength(2);
+  });
+
+  it('finds names typed without tone marks', () => {
+    expect(linkCandidates(index, 'co lan')[0].linkText).toBe('Lan Chi|cô Lan');
+    expect(isKnownName(index, 'CÔ LAN')).toBe(true);
+    expect(isKnownName(index, 'Út Mén')).toBe(false);
+  });
+
+  it('finds unlinked mentions by an unambiguous other name only', () => {
+    const source = createNoteObject('Chương 2', 'Thấy cô Lan và chị Hai.');
+    const all = buildVaultIndex([lan, thu, source]);
+    expect(findUnlinkedMentions(lan, all).map((m) => m.matchedText)).toEqual(['cô Lan']);
+  });
+});
+
+describe('adding a name', () => {
+  it('ignores the title, empty text and repeats, and widens who uses it', () => {
+    const lan = named('Lan Chi', [['chị Hai', 'Minh']]);
+    const current = lan.frontmatter.aliases;
+    expect(addAlias(lan, ' lan chi ')).toBe(current);
+    expect(addAlias(lan, '[[]]')).toBe(current);
+    expect(addAlias(lan, 'Chị hai', 'minh')).toBe(current);
+    expect(addAlias(lan, 'chị Hai', 'Đức')).toEqual([{ name: 'chị Hai', by: ['Minh', 'Đức'] }]);
+    expect(addAlias(lan, 'chị Hai')).toEqual([{ name: 'chị Hai', by: [] }]);
+    expect(addAlias(lan, 'Út|Mén')).toContainEqual({ name: 'Út Mén', by: [] });
+  });
+});

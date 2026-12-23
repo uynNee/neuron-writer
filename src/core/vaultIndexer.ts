@@ -32,23 +32,122 @@ export function getTitleProblem(title: string): TitleProblem | null {
 }
 
 /**
- * Points every [[link]] to `oldId` at `newTitle`, keeping each link's heading and alias.
- * Returns the body unchanged (same string) when nothing links to `oldId`.
+ * `base`, or "base 2", "base 3"… — the first title for which `isTaken` is false.
+ * Used for new notes and for restoring a deleted note whose name is in use again.
  */
-export function renameWikiLinkTargets(body: string, oldId: string, newTitle: string): string {
-  const links = extractWikiLinks(body).filter((link) => link.targetId === oldId);
+export function uniqueNoteTitle(base: string, isTaken: (title: string) => boolean): string {
+  let title = base;
+  for (let n = 2; isTaken(title); n++) title = `${base} ${n}`;
+  return title;
+}
+
+/**
+ * Points [[links]] at a new name, keeping each link's heading and alias. `matches` picks
+ * the links: a normalized target text, or a test on the link's target text. `newTarget`
+ * is the new text, or a function of the old link (e.g. to keep a "folder/" prefix).
+ * Returns the body unchanged (same string) when no link matches.
+ */
+export function renameWikiLinkTargets(
+  body: string,
+  matches: string | ((target: string) => boolean),
+  newTarget: string | ((link: WikiLink) => string)
+): string {
+  const test = typeof matches === 'string' ? (target: string) => normalizeNoteId(target) === matches : matches;
+  const links = extractWikiLinks(body).filter((link) => test(link.target));
   let next = body;
   for (const link of links.reverse()) {
     const heading = link.heading ? `#${link.heading}` : '';
     const alias = link.alias ? `|${link.alias}` : '';
-    next = `${next.slice(0, link.from)}[[${newTitle}${heading}${alias}]]${next.slice(link.to)}`;
+    const text = typeof newTarget === 'string' ? newTarget : newTarget(link);
+    next = `${next.slice(0, link.from)}[[${text}${heading}${alias}]]${next.slice(link.to)}`;
   }
   return next;
 }
 
+/**
+ * Splits frontmatter into top-level entries: a "key: value" line plus the indented, list,
+ * comment or blank lines that belong to it. Lines before the first key form an entry
+ * without a key.
+ */
+function frontmatterEntries(yaml: string): Array<{ key: string; value: string; rest: string[]; raw: string }> {
+  const entries: Array<{ key: string; value: string; rest: string[]; raw: string }> = [];
+  for (const line of yaml.split(/\r?\n/)) {
+    const top = line.match(/^([^\s#-][^:]*):(?:\s+(.*))?$/) ?? line.match(/^(\w+):(.*)$/);
+    const last = entries[entries.length - 1];
+    if (top) {
+      entries.push({ key: top[1].trim().toLowerCase(), value: (top[2] ?? '').trim(), rest: [], raw: line });
+    } else if (last) {
+      last.rest.push(line);
+      last.raw += `\n${line}`;
+    } else {
+      entries.push({ key: '', value: '', rest: [], raw: line });
+    }
+  }
+  return entries;
+}
+
+/** Items of a YAML list written on one line; commas inside quotes belong to the item. */
+function splitYamlList(value: string): string[] {
+  const inner = value.trim().replace(/^\[|\]$/g, '');
+  const items: string[] = [];
+  let item = '';
+  let quote = '';
+  for (let i = 0; i < inner.length; i++) {
+    const ch = inner[i];
+    if (quote) {
+      if (ch === '\\' && quote === '"') item += ch + (inner[++i] ?? '');
+      else {
+        item += ch;
+        if (ch === quote) quote = '';
+      }
+    } else if ((ch === '"' || ch === "'") && !item.trim()) {
+      quote = ch;
+      item += ch;
+    } else if (ch === ',') {
+      items.push(item);
+      item = '';
+    } else item += ch;
+  }
+  return [...items, item];
+}
+
+function unquoteYaml(raw: string): string {
+  const text = raw.trim();
+  if (/^".*"$/s.test(text) && text.length > 1) return text.slice(1, -1).replace(/\\(["\\])/g, '$1');
+  if (/^'.*'$/s.test(text) && text.length > 1) return text.slice(1, -1).replace(/''/g, "'");
+  return text === '~' || text === 'null' ? '' : text;
+}
+
+/** Quotes a list item only when YAML would otherwise read it as something else. */
+function quoteYaml(text: string): string {
+  const plain = /^[\p{L}][^,[\]{}:#"'\\\r\n]*$/u.test(text) && !/^(true|false|yes|no|on|off|null)$/i.test(text);
+  return plain ? text : `"${text.replace(/[\r\n]+/g, ' ').replace(/(["\\])/g, '\\$1')}"`;
+}
+
+/** A YAML list in any of its forms: [a, b], one "- item" per line, or a single value. */
+function readYamlList(value: string, rest: string[]): string[] {
+  let items: string[];
+  if (value) items = value.startsWith('[') ? splitYamlList([value, ...rest].join(' ')) : [[value, ...rest].join(' ')];
+  else {
+    items = [];
+    for (const line of rest) {
+      const start = line.match(/^\s*-(?:\s+(.*))?$/);
+      if (start) items.push(start[1] ?? '');
+      else if (items.length > 0) items[items.length - 1] += ` ${line.trim()}`;
+    }
+  }
+  return items.map(unquoteYaml).filter(Boolean);
+}
+
+/** Values of `mode:` written by older versions; any other `mode:` belongs to another app. */
+const LEGACY_MODES = new Set(['dialogue', 'comic', 'context', 'neuron', 'concept']);
+const LIST_KEYS = new Set(['speakers', 'tags']);
+
 export function parseFrontmatterAndBody(rawContent: string): {
   frontmatter: NoteFrontmatter;
   body: string;
+  /** The frontmatter uses a key from an older version (rewrite the file in the new format). */
+  legacy: boolean;
 } {
   const defaults: NoteFrontmatter = {
     flow: 'context',
@@ -60,20 +159,42 @@ export function parseFrontmatterAndBody(rawContent: string): {
   if (!match) {
     return {
       frontmatter: defaults,
-      body: rawContent.replace(/^\r?\n+/, '')
+      body: rawContent.replace(/^\r?\n+/, ''),
+      legacy: false
     };
   }
+  let legacy = false;
 
   const rawYaml = match[1];
   const body = rawContent.slice(match[0].length).replace(/^\r?\n/, '');
 
-  for (const line of rawYaml.split(/\r?\n/)) {
-    const colonIdx = line.indexOf(':');
-    if (colonIdx === -1) continue;
-    const key = line.slice(0, colonIdx).trim().toLowerCase();
-    const val = line.slice(colonIdx + 1).trim();
+  const extra: string[] = [];
+  let aliasNames: string[] = [];
+  let aliasPairs: string[] = [];
+  for (const { key, value, rest, raw } of frontmatterEntries(rawYaml)) {
+    let val = value;
+    const more = rest.filter((line) => line.trim());
+    if (key === 'aliases' || key === 'aliasby') {
+      const isComment = (line: string) => /^\s*#/.test(line);
+      const items = readYamlList(val, more.filter((line) => !isComment(line)));
+      if (key === 'aliases') aliasNames = items;
+      else aliasPairs = items;
+      extra.push(...more.filter(isComment));
+      continue;
+    }
+    if (more.length > 0) {
+      const items = more.map((line) => line.match(/^\s*-\s+(.+)$/)?.[1].trim());
+      if (LIST_KEYS.has(key) && !val && items.every((item) => item && !item.includes(','))) {
+        // The same list written one "- item" per line.
+        val = items.join(',');
+      } else if (key !== 'flow') {
+        // A form the app does not read: keep it as it is rather than lose part of it.
+        extra.push(raw);
+        continue;
+      }
+    }
 
-    if (key === 'flow' || key === 'mode') {
+    if (key === 'flow' || (key === 'mode' && LEGACY_MODES.has(val))) {
       if (val === 'dialogue' || val === 'comic') {
         defaults.flow = 'dialogue';
       } else {
@@ -94,12 +215,38 @@ export function parseFrontmatterAndBody(rawContent: string): {
         .filter(Boolean);
     } else if (key === 'summary') {
       defaults.summary = val.replace(/^["']|["']$/g, '');
-    } else if (key === 'group') {
-      defaults.group = val.replace(/^["']|["']$/g, '') || undefined;
+    } else if (key === 'linkstyle' || key === 'group') {
+      // `group:` is the pre-1.1 name of `linkStyle:`.
+      if (key === 'group') legacy = true;
+      if (key === 'linkstyle' || !defaults.linkStyle) defaults.linkStyle = val.replace(/^["']|["']$/g, '') || undefined;
+    } else if (key === 'pinned') {
+      defaults.pinned = val === 'true' || undefined;
+    } else if (key === 'speakernotes') {
+      const map: Record<string, string> = {};
+      for (const pair of val.replace(/^\[|\]$/g, '').split(',')) {
+        const eq = pair.indexOf('=');
+        const speaker = pair.slice(0, eq).trim();
+        const target = pair.slice(eq + 1).trim();
+        if (eq > 0 && speaker && target) map[speaker] = target;
+      }
+      if (Object.keys(map).length > 0) defaults.speakerNotes = map;
+    } else if (raw.trim()) {
+      extra.push(raw);
     }
   }
+  const aliases = aliasNames
+    .filter((name, i) => aliasNames.findIndex((n) => n.toLowerCase() === name.toLowerCase()) === i)
+    .map((name) => ({
+      name,
+      by: aliasPairs
+        .filter((pair) => pair.slice(0, pair.lastIndexOf('=')).trim().toLowerCase() === name.toLowerCase())
+        .map((pair) => pair.slice(pair.lastIndexOf('=') + 1).trim())
+        .filter(Boolean)
+    }));
+  if (aliases.length > 0) defaults.aliases = aliases;
+  if (extra.length > 0) defaults.extra = extra.join('\n');
 
-  return { frontmatter: defaults, body };
+  return { frontmatter: defaults, body, legacy };
 }
 
 export function serializeNoteDocument(
@@ -116,18 +263,63 @@ export function serializeNoteDocument(
   if (frontmatter.summary) {
     lines.push(`summary: "${frontmatter.summary.replace(/"/g, "'")}"`);
   }
-  if (frontmatter.group) {
-    lines.push(`group: ${frontmatter.group.replace(/[\r\n]/g, ' ')}`);
+  if (frontmatter.linkStyle) {
+    lines.push(`linkStyle: ${frontmatter.linkStyle.replace(/[\r\n]/g, ' ')}`);
   }
+  if (frontmatter.pinned) {
+    lines.push('pinned: true');
+  }
+  const speakerNotes = Object.entries(frontmatter.speakerNotes ?? {}).filter(([s, n]) => s && n);
+  if (speakerNotes.length > 0) {
+    const clean = (v: string) => v.replace(/[\r\n,=[\]]/g, ' ').trim();
+    lines.push(`speakerNotes: [${speakerNotes.map(([s, n]) => `${clean(s)}=${clean(n)}`).join(', ')}]`);
+  }
+  const aliases = frontmatter.aliases ?? [];
+  if (aliases.length > 0) {
+    lines.push(`aliases: [${aliases.map((a) => quoteYaml(a.name)).join(', ')}]`);
+    const pairs = aliases.flatMap((a) => a.by.map((by) => quoteYaml(`${a.name}=${by.replace(/=/g, ' ')}`)));
+    if (pairs.length > 0) lines.push(`aliasBy: [${pairs.join(', ')}]`);
+  }
+  if (frontmatter.extra) lines.push(frontmatter.extra);
   lines.push('---', '');
   return `${lines.join('\n')}\n${body.replace(/^\r?\n+/, '')}`;
+}
+
+/** Folder path in the form the app uses: "/" between levels, no slashes at either end. */
+export function cleanFolderPath(folder: string | undefined): string {
+  return (folder ?? '')
+    .split(/[\\/]+/)
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .join('/');
+}
+
+/** Id of the note `title` in `folder`: the title alone at the top level, else "folder/title". */
+export function noteKey(folder: string, title: string): string {
+  const clean = cleanFolderPath(folder);
+  return normalizeNoteId(clean ? `${clean}/${title}` : title);
+}
+
+/** Where a note's file is, relative to the notes folder: "Công việc/Tuxi.md". */
+export function notePath(note: Pick<NoteFile, 'folder' | 'filename'>): string {
+  return note.folder ? `${note.folder}/${note.filename}` : note.filename;
+}
+
+/** The note a [[link]] text points to, or undefined. Accepts "Title" and "Folder/Title". */
+export function resolveNoteId(
+  index: Pick<VaultIndex, 'linkTargets' | 'aliasTargets'>,
+  target: string
+): string | undefined {
+  const key = normalizeNoteId(cleanFolderPath(target));
+  return index.linkTargets.get(key) ?? index.aliasTargets.get(key);
 }
 
 export function createNoteObject(
   title: string,
   rawOrBody: string,
   explicitFrontmatter?: Partial<NoteFrontmatter>,
-  updatedAt = Date.now()
+  updatedAt = Date.now(),
+  folder = ''
 ): NoteFile {
   const cleanTitle = title.trim().replace(/\.md$/i, '') || 'Untitled';
   const parsed = parseFrontmatterAndBody(rawOrBody);
@@ -136,13 +328,19 @@ export function createNoteObject(
     speakers: explicitFrontmatter?.speakers ?? parsed.frontmatter.speakers,
     tags: explicitFrontmatter?.tags ?? parsed.frontmatter.tags,
     summary: explicitFrontmatter?.summary ?? parsed.frontmatter.summary,
-    group: explicitFrontmatter?.group ?? parsed.frontmatter.group
+    linkStyle: explicitFrontmatter?.linkStyle ?? parsed.frontmatter.linkStyle,
+    pinned: explicitFrontmatter?.pinned ?? parsed.frontmatter.pinned,
+    speakerNotes: explicitFrontmatter?.speakerNotes ?? parsed.frontmatter.speakerNotes,
+    aliases: explicitFrontmatter?.aliases ?? parsed.frontmatter.aliases,
+    extra: explicitFrontmatter?.extra ?? parsed.frontmatter.extra
   };
   const body = parsed.body;
   const content = serializeNoteDocument(frontmatter, body);
 
   return {
-    id: normalizeNoteId(cleanTitle),
+    ...(parsed.legacy ? { legacyFormat: true } : {}),
+    folder: cleanFolderPath(folder),
+    id: noteKey(folder, cleanTitle),
     title: cleanTitle,
     filename: `${cleanTitle}.md`,
     body,
@@ -276,18 +474,51 @@ export function buildVaultIndex(notes: NoteFile[]): VaultIndex {
     notesById.set(note.id, note);
   }
 
+  // Link texts: "folder/title" always; a plain title goes to the top-level note with that
+  // name, else to the one with the shortest folder path (then alphabetical).
+  const linkTargets = new Map<string, string>();
+  const byTitle = new Map<string, NoteFile[]>();
   for (const note of notes) {
-    const links = extractWikiLinks(note.body);
+    linkTargets.set(note.id, note.id);
+    const key = normalizeNoteId(note.title);
+    byTitle.set(key, [...(byTitle.get(key) ?? []), note]);
+  }
+  for (const [key, candidates] of byTitle) {
+    if (linkTargets.has(key)) continue;
+    const best = [...candidates].sort(
+      (a, b) => a.folder.split('/').length - b.folder.split('/').length || a.folder.localeCompare(b.folder)
+    )[0];
+    linkTargets.set(key, best.id);
+  }
+  // Other names: a note's title always wins, and a name shared by several notes leads nowhere.
+  const aliasTargets = new Map<string, string>();
+  const shared = new Set<string>();
+  for (const note of notes) {
+    for (const alias of note.frontmatter.aliases ?? []) {
+      const key = normalizeNoteId(alias.name);
+      if (linkTargets.has(key)) continue;
+      if (aliasTargets.has(key) && aliasTargets.get(key) !== note.id) shared.add(key);
+      else aliasTargets.set(key, note.id);
+    }
+  }
+  for (const key of shared) aliasTargets.delete(key);
+  const resolve = (text: string) => resolveNoteId({ linkTargets, aliasTargets }, text);
+
+  for (const note of notes) {
+    // Links point at note ids; a link to a note that does not exist keeps its own text.
+    const links = extractWikiLinks(note.body).map((link) => ({ ...link, targetId: resolve(link.target) ?? link.targetId }));
 
     // Also link dialogue speakers to their corresponding concept neurons automatically!
     const speakerLinks: WikiLink[] = [...links];
     for (const speaker of note.frontmatter.speakers) {
-      const sId = normalizeNoteId(speaker);
       if (isDefaultSpeakerName(speaker)) continue;
+      // A speaker stands for the note it is linked to, or else the note with its name.
+      const target = note.frontmatter.speakerNotes?.[speaker] ?? speaker;
+      const sId = resolve(target) ?? normalizeNoteId(target);
       if (sId && sId !== note.id && !speakerLinks.some((l) => l.targetId === sId)) {
         speakerLinks.push({
-          raw: `[[${speaker}]]`,
-          target: speaker,
+          raw: `[[${target}]]`,
+          target,
           targetId: sId,
           from: 0,
           to: 0,
@@ -321,11 +552,7 @@ export function buildVaultIndex(notes: NoteFile[]): VaultIndex {
       seenPerLine.add(dedupeKey);
 
       const lineText = (lines[link.line - 1] || note.body.split(/\r?\n/)[0] || '').trim();
-      const cleanedSnippet = lineText.replace(/^\*\*([^*]+):\*\*\s*/, '$1: ');
-      const snippet =
-        cleanedSnippet.length > 130
-          ? `${cleanedSnippet.slice(0, 127)}...`
-          : cleanedSnippet;
+      const snippet = plainSnippet(lineText.replace(/^\*\*([^*]+):\*\*\s*/, '$1: '));
 
       if (!backlinks.has(link.targetId)) {
         backlinks.set(link.targetId, []);
@@ -346,8 +573,50 @@ export function buildVaultIndex(notes: NoteFile[]): VaultIndex {
     backlinks,
     tags,
     headingsByNote,
-    ghostTargets
+    ghostTargets,
+    linkTargets,
+    aliasTargets
   };
+}
+
+/**
+ * Parts of a note where a plain name is not prose: code blocks, inline code, images,
+ * Markdown links, [[links]] and web addresses. Name matches inside them are not mentions.
+ */
+export function nonProseRanges(body: string): Array<{ from: number; to: number }> {
+  const ranges: Array<{ from: number; to: number }> = [];
+  const add = (regex: RegExp) => {
+    regex.lastIndex = 0;
+    let m: RegExpExecArray | null;
+    while ((m = regex.exec(body)) !== null) {
+      ranges.push({ from: m.index, to: m.index + m[0].length });
+      if (m[0].length === 0) regex.lastIndex++;
+    }
+  };
+  add(/^(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^\1[^\n]*$|(?![\s\S]))/gm); // fenced code (to the end if unclosed)
+  add(/`[^`\n]+`/g); // inline code
+  add(/!\[[^\]\n]*\]\([^)\n]*\)/g); // images, alt text included
+  add(/\[[^\]\n]*\]\([^)\n]*\)/g); // Markdown links
+  add(/\[\[[^[\]\n]+\]\]/g); // wiki links
+  add(/\b(?:https?:\/\/|www\.)[^\s)>\]]+/g); // web addresses
+  add(/(?:^|[\s(])(?:attachments|\.{0,2})\/[^\s)]+/g); // file paths
+  return ranges;
+}
+
+/** A line of Markdown as plain text for a short excerpt: "[[Tuxi|the project]]" → "the project". */
+export function plainSnippet(line: string, max = 130): string {
+  const text = line
+    .replace(/!\[([^\]|]*)(?:\|[^\]]*)?\]\([^)]*\)/g, '$1')
+    .replace(/\[\[([^[\]|#]+)(?:#[^[\]|]*)?\|([^[\]]+)\]\]/g, '$2')
+    .replace(/\[\[([^[\]|#]+)(?:#([^[\]|]*))?\]\]/g, (_m, target: string) => target.trim())
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/^\s{0,3}(?:#{1,6}\s+|>\s?|[-*+]\s+(?:\[[ xX]\]\s+)?|\d+[.)]\s+)/, '')
+    .replace(/(\*\*|__|~~|==)(.+?)\1/g, '$2')
+    .replace(/(^|[^\w*])[*_]([^*_\n]+)[*_](?![\w*])/g, '$1$2')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text;
 }
 
 export function findUnlinkedMentions(
@@ -357,14 +626,22 @@ export function findUnlinkedMentions(
   const title = targetNote.title.trim();
   if (title.length < 2) return [];
 
-  const escaped = title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  // The title, and other names that can only mean this note; longest first.
+  const names = [
+    title,
+    ...(targetNote.frontmatter.aliases ?? [])
+      .map((a) => a.name)
+      .filter((name) => name.length > 2 && index.aliasTargets.get(normalizeNoteId(name)) === targetNote.id)
+  ].sort((a, b) => b.length - a.length);
+  const escaped = `(?:${names.map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})`;
   const wordRegex = new RegExp(`(?<![\\w\\u00C0-\\u1EFF])${escaped}(?![\\w\\u00C0-\\u1EFF])`, 'gi');
   const results: UnlinkedMention[] = [];
 
   for (const other of index.notesById.values()) {
-    if (other.id === targetNote.id) continue;
+    // A note with the same name (in another folder) is not a mention of this one.
+    if (other.id === targetNote.id || other.title.toLowerCase() === title.toLowerCase()) continue;
 
-    const links = extractWikiLinks(other.body);
+    const skip = nonProseRanges(other.body);
     const lines = other.body.split(/\r?\n/);
     const lineStarts: number[] = [0];
     for (let i = 0; i < other.body.length; i++) {
@@ -377,8 +654,7 @@ export function findUnlinkedMentions(
       const from = match.index;
       const to = from + match[0].length;
 
-      const insideLink = links.some((l) => from >= l.from && to <= l.to);
-      if (insideLink) continue;
+      if (skip.some((r) => from < r.to && to > r.from)) continue;
 
       // Skip if it's a speaker prefix "**Speaker:**"
       const before2 = other.body.slice(Math.max(0, from - 2), from);
@@ -391,7 +667,6 @@ export function findUnlinkedMentions(
         else break;
       }
 
-      const rawLine = (lines[lineIdx] || '').trim();
       results.push({
         sourceId: other.id,
         sourceTitle: other.title,
@@ -399,7 +674,7 @@ export function findUnlinkedMentions(
         line: lineIdx + 1,
         from,
         to,
-        snippet: rawLine.length > 130 ? `${rawLine.slice(0, 127)}...` : rawLine,
+        snippet: plainSnippet(lines[lineIdx] || ''),
         matchedText: match[0]
       });
     }

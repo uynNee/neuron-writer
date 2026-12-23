@@ -1,6 +1,6 @@
 import { useLanguage } from '../i18n/LanguageProvider';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ArrowUpRight, CircleHelp, FileText, MessageCircle, Pencil, Plus, UserMinus } from 'lucide-react';
+import { ArrowUpRight, AtSign, CircleHelp, FileText, Link2, Link2Off, MessageCircle, Pencil, Plus, UserMinus } from 'lucide-react';
 import type { DialogueTurn, VaultIndex } from '../types/vault';
 import {
   createTurnId,
@@ -10,11 +10,13 @@ import {
   serializeDialogueTurns,
   setTurnSpeaker
 } from '../core/dialogueParser';
-import { fuzzyScore } from '../core/vaultIndexer';
+import { fuzzyScore, normalizeNoteId, resolveNoteId } from '../core/vaultIndexer';
 import { isDefaultSpeakerName } from '../i18n/messages';
 import type { LinkOpenMode } from '../editor/CodeMirrorEditor';
 import { MenuButton } from './ui/Menu';
 import { Popover } from './ui/Popover';
+import { linkCandidates, newNameFor } from '../core/aliases';
+import { closeWikiLinkEdit, completeWikiLinkEdit } from '../editor/wikiLinkClose';
 import type { MessageKey } from '../i18n/messages';
 
 /** Rows of the shortcuts popover: keys, then what they do. */
@@ -42,6 +44,20 @@ interface DialogueComposerProps {
   idPrefix?: string;
   onChange: (nextBody: string, nextSpeakers: string[]) => void;
   onOpenNote: (target: string, mode: LinkOpenMode) => void;
+  /** Which note each speaker stands for, when not the note with the same name. */
+  speakerNotes?: Record<string, string>;
+  onSpeakerNotesChange?: (next: Record<string, string>) => void;
+  /** Asks which note a newly typed name stands for; `done` gets the link text or null. */
+  onNameNote?: (name: string, done: (linkText: string | null) => void, speaker?: string) => void;
+}
+
+/** One row of the [[ list: a link to insert, or (without `linkText`) "another name for…". */
+interface WikiOption {
+  key: string;
+  label: string;
+  detail?: string;
+  linkText?: string;
+  isDialogue?: boolean;
 }
 
 interface Snapshot {
@@ -61,7 +77,10 @@ export function DialogueComposer({
   autoFocusIfEmpty = false,
   idPrefix = 'main',
   onChange,
-  onOpenNote
+  onOpenNote,
+  speakerNotes = {},
+  onSpeakerNotesChange,
+  onNameNote
 }: DialogueComposerProps) {
   const { t } = useLanguage();
   const fallbackSpeakers = useMemo(
@@ -86,6 +105,10 @@ export function DialogueComposer({
   const [renameDraft, setRenameDraft] = useState('');
   const [showShortcuts, setShowShortcuts] = useState(false);
   const helpButtonRef = useRef<HTMLButtonElement | null>(null);
+  // Choosing the note a speaker stands for (e.g. "Lan" → "Lan Chi").
+  const chipRefs = useRef(new Map<string, HTMLElement>());
+  const [linkingSpeaker, setLinkingSpeaker] = useState<string | null>(null);
+  const [linkQuery, setLinkQuery] = useState('');
 
   // Inline [[ suggestions inside a turn
   const [wikiSuggest, setWikiSuggest] = useState<{
@@ -264,27 +287,85 @@ export function DialogueComposer({
     );
   };
 
-  const wikiMatches = useMemo(() => {
-    if (!wikiSuggest) return [];
-    const q = wikiSuggest.query;
-    return Array.from(vaultIndex.notesById.values())
-      .map((n) => ({ note: n, score: fuzzyScore(q, n.title) }))
-      .filter((item) => !q || item.score > 0)
-      .sort((a, b) => b.score - a.score)
-      .slice(0, 6);
-  }, [wikiSuggest, vaultIndex.notesById]);
-
-  const applyWikiSuggestion = (title: string) => {
-    if (!wikiSuggest) return;
-    const idx = wikiSuggest.turnIndex;
+  /** Who says the line being typed, when it is a real name (not "Speaker A" or a scene line). */
+  const speakerOfTurn = (idx: number): string | undefined => {
     const turn = turns[idx];
+    if (!turn || turn.isContextLine || !turn.speaker) return undefined;
+    return isDefaultSpeakerName(turn.speaker) && !speakerNotes[turn.speaker] ? undefined : turn.speaker;
+  };
+  const wikiSpeaker = wikiSuggest ? speakerOfTurn(wikiSuggest.turnIndex) : undefined;
+
+  const wikiMatches = useMemo((): WikiOption[] => {
+    if (!wikiSuggest || /[|#]/.test(wikiSuggest.query)) return [];
+    const q = wikiSuggest.query.trim();
+    const found: WikiOption[] = linkCandidates(vaultIndex, q, wikiSpeaker, wikiSpeaker && speakerNotes[wikiSpeaker])
+      .slice(0, 6)
+      .map(({ note, alias, linkText }) => ({
+        key: linkText,
+        linkText,
+        label: alias ? `${alias.name} → ${note.title}` : note.title,
+        detail: alias ? (alias.by.length ? t('alias.by', { names: alias.by.join(', ') }) : t('alias.kind')) : undefined,
+        isDialogue: note.frontmatter.flow === 'dialogue'
+      }));
+    // A new name: keep it as typed (first, so Enter still just closes the link), or say who it is.
+    const newName = newNameFor(vaultIndex, q);
+    if (newName && onNameNote) {
+      if (found.length === 0) found.push({ key: newName, linkText: newName, label: newName, detail: t('links.missing') });
+      found.push({ key: `${newName}|`, label: t('alias.of', { name: newName }) });
+    }
+    return found;
+  }, [wikiSuggest, vaultIndex, wikiSpeaker, speakerNotes, onNameNote, t]);
+
+  const insertLink = (turnId: string, from: number, to: number, linkText: string) => {
+    const turn = turns.find((tt) => tt.id === turnId);
     if (!turn) return;
-    const after = turn.text.slice(wikiSuggest.replaceEnd);
-    const cleanedAfter = after.startsWith(']]') ? after.slice(2) : after;
-    const head = `${turn.text.slice(0, wikiSuggest.replaceStart)}[[${title}]]`;
+    // Replace the typed query after "[[" with the name, close the link and add a space.
+    const edit = completeWikiLinkEdit(turn.text, from, to, linkText);
+    const text = turn.text.slice(0, edit.from) + edit.insert + turn.text.slice(edit.to);
+    focusTurn(turn.id, edit.cursor);
+    commitChanges(turns.map((tt) => (tt.id === turnId ? { ...tt, text } : tt)));
+  };
+  // The "another name for…" window answers later, so it must reach the current turns.
+  const insertLinkRef = useRef(insertLink);
+  insertLinkRef.current = insertLink;
+
+  const applyWikiOption = (option: WikiOption) => {
+    if (!wikiSuggest) return;
+    const turn = turns[wikiSuggest.turnIndex];
+    if (!turn) return;
+    const from = wikiSuggest.replaceStart + 2;
+    const to = wikiSuggest.replaceEnd;
     setWikiSuggest(null);
-    focusTurn(turn.id, head.length);
-    commitChanges(turns.map((tt, i) => (i === idx ? { ...tt, text: head + cleanedAfter } : tt)));
+    if (option.linkText) {
+      insertLink(turn.id, from, to, option.linkText);
+      return;
+    }
+    const name = newNameFor(vaultIndex, wikiSuggest.query);
+    if (!name) return;
+    onNameNote?.(
+      name,
+      (linkText) => {
+        if (linkText) insertLinkRef.current(turn.id, from, to, linkText);
+        else {
+          const el = inputRefs.current.get(turn.id);
+          el?.focus();
+          el?.setSelectionRange(to, to);
+        }
+      },
+      wikiSpeaker && (speakerNote(wikiSpeaker)?.title ?? wikiSpeaker)
+    );
+  };
+
+  /** Tab or Enter inside an unfinished "[[name": close the link instead of moving on. */
+  const closeLinkInTurn = (idx: number, caret: number): boolean => {
+    const turn = turns[idx];
+    const edit = turn ? closeWikiLinkEdit(turn.text, caret) : null;
+    if (!turn || !edit) return false;
+    const text = turn.text.slice(0, edit.from) + edit.insert + turn.text.slice(edit.to);
+    setWikiSuggest(null);
+    focusTurn(turn.id, edit.cursor);
+    commitChanges(turns.map((tt, i) => (i === idx ? { ...tt, text } : tt)));
+    return true;
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>, idx: number) => {
@@ -314,7 +395,7 @@ export function DialogueComposer({
       }
       if (e.key === 'Enter' || e.key === 'Tab') {
         e.preventDefault();
-        applyWikiSuggestion(wikiMatches[Math.min(wikiActive, wikiMatches.length - 1)].note.title);
+        applyWikiOption(wikiMatches[Math.min(wikiActive, wikiMatches.length - 1)]);
         return;
       }
       if (e.key === 'Escape') {
@@ -345,6 +426,13 @@ export function DialogueComposer({
         const inserted = `${turn.text.slice(0, selStart)}[]]${turn.text.slice(selEnd)}`;
         focusTurn(turn.id, selStart + 1);
         handleTurnTextChange(idx, inserted, selStart + 1);
+        return;
+      }
+    }
+
+    if ((e.key === 'Enter' || (e.key === 'Tab' && !escapeArmed)) && !e.shiftKey && !mod && selStart === selEnd) {
+      if (closeLinkInTurn(idx, selStart)) {
+        e.preventDefault();
         return;
       }
     }
@@ -436,7 +524,34 @@ export function DialogueComposer({
   const handleRemoveSpeaker = (name: string) => {
     if (speakers.length <= 1) return;
     commitChanges(turns, speakers.filter((s) => s !== name));
+    if (speakerNotes[name]) {
+      const { [name]: _removed, ...rest } = speakerNotes;
+      onSpeakerNotesChange?.(rest);
+    }
   };
+
+  /** The note a speaker stands for: the one it is linked to, else one with the same name. */
+  const speakerNote = (name: string) =>
+    vaultIndex.notesById.get(resolveNoteId(vaultIndex, speakerNotes[name] ?? name) ?? '') ?? null;
+
+  const linkSpeaker = (name: string, title: string | null) => {
+    const next = { ...speakerNotes };
+    if (title && normalizeNoteId(title) !== normalizeNoteId(name)) next[name] = title;
+    else delete next[name];
+    onSpeakerNotesChange?.(next);
+    setLinkingSpeaker(null);
+    setLinkQuery('');
+  };
+
+  const linkMatches = useMemo(() => {
+    if (!linkingSpeaker) return [];
+    return Array.from(vaultIndex.notesById.values())
+      .filter((n) => n.id !== noteId && n.frontmatter.flow !== 'dialogue')
+      .map((n) => ({ note: n, score: fuzzyScore(linkQuery || linkingSpeaker, n.title) }))
+      .filter((m) => m.score > 0 || !linkQuery)
+      .sort((a, b) => b.score - a.score || a.note.title.localeCompare(b.note.title))
+      .slice(0, 8);
+  }, [linkingSpeaker, linkQuery, vaultIndex.notesById, noteId]);
 
   /** Renames a speaker in this conversation: the list and every line they speak. */
   const handleRenameSpeaker = (oldName: string, rawNext: string) => {
@@ -451,6 +566,11 @@ export function DialogueComposer({
       nextSpeakers
     );
     if (lastPickedSpeaker === oldName) setLastPickedSpeaker(next);
+    // The renamed speaker keeps the note it is linked to.
+    if (speakerNotes[oldName]) {
+      const { [oldName]: linked, ...rest } = speakerNotes;
+      onSpeakerNotesChange?.({ ...rest, [next]: linked });
+    }
   };
 
   const isEmptyConversation = turns.length === 1 && !turns[0].text && !turns[0].cue;
@@ -487,22 +607,55 @@ export function DialogueComposer({
                 />
               </form>
             ) : (
-              <MenuButton
+              <span
                 key={sp}
-                className="nw-speaker-chip"
+                className="nw-speaker-chip-wrap"
+                ref={(el) => {
+                  if (el) chipRefs.current.set(sp, el);
+                  else chipRefs.current.delete(sp);
+                }}
+              >
+              <MenuButton
+                className={`nw-speaker-chip ${speakerNotes[sp] ? 'is-linked' : ''}`}
                 label={t('dialogue.speakerMenu', { speaker: sp })}
+                title={speakerNotes[sp] ? t('dialogue.linkedTo', { speaker: sp, title: speakerNotes[sp] }) : undefined}
                 align="start"
                 entries={[
-                  ...(isDefaultSpeakerName(sp)
+                  ...(isDefaultSpeakerName(sp) && !speakerNotes[sp]
                     ? []
                     : [
                         {
                           id: 'open',
-                          label: t('dialogue.openCard', { speaker: sp }),
+                          label: speakerNote(sp)
+                            ? t('dialogue.openNote', { title: speakerNote(sp)!.title })
+                            : t('dialogue.openCard', { speaker: sp }),
                           icon: <ArrowUpRight size={14} />,
-                          onSelect: () => onOpenNote(sp, 'tab')
+                          onSelect: () => onOpenNote(speakerNotes[sp] ?? sp, 'tab')
                         }
                       ]),
+                  ...(onSpeakerNotesChange
+                    ? [
+                        {
+                          id: 'link',
+                          label: t('dialogue.linkSpeaker'),
+                          icon: <Link2 size={14} />,
+                          onSelect: () => {
+                            setLinkQuery('');
+                            setLinkingSpeaker(sp);
+                          }
+                        },
+                        ...(speakerNotes[sp]
+                          ? [
+                              {
+                                id: 'unlink',
+                                label: t('dialogue.unlinkSpeaker', { title: speakerNotes[sp] }),
+                                icon: <Link2Off size={14} />,
+                                onSelect: () => linkSpeaker(sp, null)
+                              }
+                            ]
+                          : [])
+                      ]
+                    : []),
                   {
                     id: 'rename',
                     label: t('dialogue.renameSpeakerAction'),
@@ -521,9 +674,53 @@ export function DialogueComposer({
                   }
                 ]}
               >
+                {speakerNotes[sp] && <Link2 size={11} aria-hidden="true" />}
                 {sp}
               </MenuButton>
+              </span>
             )
+          )}
+
+          {linkingSpeaker && (
+            <Popover
+              anchor={chipRefs.current.get(linkingSpeaker) ?? null}
+              label={t('dialogue.linkSpeakerTitle', { speaker: linkingSpeaker })}
+              className="nw-speaker-link-popover"
+              onClose={() => setLinkingSpeaker(null)}
+            >
+              <p className="nw-style-edit-title">{t('dialogue.linkSpeakerTitle', { speaker: linkingSpeaker })}</p>
+              <input
+                autoFocus
+                type="text"
+                className="nw-minimal-input"
+                value={linkQuery}
+                placeholder={t('search.title')}
+                aria-label={t('search.title')}
+                onChange={(e) => setLinkQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && linkMatches[0]) {
+                    e.preventDefault();
+                    linkSpeaker(linkingSpeaker, linkMatches[0].note.title);
+                  }
+                }}
+              />
+              <div className="nw-style-options">
+                {linkMatches.map(({ note }) => (
+                  <button
+                    key={note.id}
+                    type="button"
+                    aria-pressed={speakerNotes[linkingSpeaker] === note.title}
+                    className={`nw-style-option ${speakerNotes[linkingSpeaker] === note.title ? 'is-active' : ''}`}
+                    onClick={() => linkSpeaker(linkingSpeaker, note.title)}
+                  >
+                    <span className="nw-speaker-link-name">
+                      <FileText size={13} aria-hidden="true" /> {note.title}
+                    </span>
+                  </button>
+                ))}
+                {linkMatches.length === 0 && <p className="nw-setting-help">{t('search.empty')}</p>}
+              </div>
+            </Popover>
           )}
 
           {addingSpeaker ? (
@@ -671,20 +868,21 @@ export function DialogueComposer({
 
                 {showWiki && (
                   <div id={popoverId} className="nw-turn-wiki-popover" role="listbox" aria-label={t('editor.completions')}>
-                    {wikiMatches.map(({ note }, i) => (
+                    {wikiMatches.map((option, i) => (
                       <div
-                        key={note.id}
+                        key={option.key}
                         role="option"
                         aria-selected={i === wikiActive}
                         className={`nw-turn-wiki-option ${i === wikiActive ? 'is-active' : ''}`}
                         onMouseEnter={() => setWikiActive(i)}
                         onMouseDown={(e) => {
                           e.preventDefault();
-                          applyWikiSuggestion(note.title);
+                          applyWikiOption(option);
                         }}
                       >
-                        {note.frontmatter.flow === 'dialogue' ? <MessageCircle size={12} /> : <FileText size={12} />}
-                        <span>{note.title}</span>
+                        {!option.linkText ? <AtSign size={12} /> : option.isDialogue ? <MessageCircle size={12} /> : <FileText size={12} />}
+                        <span>{option.label}</span>
+                        {option.detail && <small className="nw-suggest-detail">{option.detail}</small>}
                       </div>
                     ))}
                   </div>

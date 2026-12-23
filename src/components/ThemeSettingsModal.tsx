@@ -1,17 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
-import { Check, ExternalLink, FolderOpen, Plus, Trash2, X } from 'lucide-react';
+import { Check, ExternalLink, FolderOpen, Plus, X } from 'lucide-react';
 import { useLanguage } from '../i18n/LanguageProvider';
 import type { MessageKey } from '../i18n/messages';
 import { AboutSection } from './AboutSection';
 import { LanguagePicker } from './LanguagePicker';
 import { SelectMenu } from './ui/SelectMenu';
 import type { SelectOption } from './ui/SelectMenu';
-import type { EditorSettings, FontChoice, LinkGroup, PillFill, PillShape, PillStyle, ThemeId } from '../types/vault';
+import type { EditorSettings, FontChoice, ThemeId } from '../types/vault';
 import { FONT_SIZE_RANGE, UI_ZOOM_RANGE } from '../types/vault';
 import type { FontFamilyOption } from '../fonts/fontManager';
 import { fontStack } from '../fonts/fontManager';
 import type { FolderSelectionResult } from '../storage/vaultStorage';
-import { PILL_COLORS, pillAppearance, styleObject } from '../styles/themeColors';
+import { LinkStyleRow, NewStyleForm, newStyleFor } from './LinkStyleControls';
 
 interface ThemeSettingsModalProps {
   settings: EditorSettings;
@@ -46,8 +46,6 @@ const ACCENTS: Array<{ value: string | null; label: MessageKey; swatch: string }
   { value: '#475569', label: 'color.slate', swatch: '#475569' }
 ];
 
-const SHAPES: PillShape[] = ['pill', 'rounded', 'underline'];
-const FILLS: PillFill[] = ['soft', 'solid', 'outline'];
 
 export function ThemeSettingsModal({
   settings,
@@ -67,7 +65,6 @@ export function ThemeSettingsModal({
   const { t, count } = useLanguage();
   const folderRef = useRef<HTMLElement | null>(null);
   const [folderStatus, setFolderStatus] = useState<FolderSelectionResult | null>(null);
-  const [newGroup, setNewGroup] = useState('');
   const mode = settings.theme === 'velvet-rose' ? 'dark' : 'light';
   const update = <K extends keyof EditorSettings>(key: K, value: EditorSettings[K]) => {
     onChange({ ...settings, [key]: value });
@@ -121,75 +118,6 @@ export function ThemeSettingsModal({
   );
 
   const isPreset = ACCENTS.some((a) => a.value === settings.accentColor);
-
-  // ---- Link styles -------------------------------------------------------------------
-  const setGroup = (index: number, patch: Partial<LinkGroup>) =>
-    update(
-      'linkGroups',
-      settings.linkGroups.map((g, i) => (i === index ? { ...g, ...patch } : g))
-    );
-
-  const styleRow = (
-    key: string,
-    name: string,
-    style: PillStyle,
-    onStyle: (patch: Partial<PillStyle>) => void,
-    onRemove?: () => void
-  ) => {
-    const look = pillAppearance(style, mode);
-    return (
-      <div className="nw-link-style-row" key={key}>
-        <span className={look.className} style={styleObject(look.style)}>
-          {name}
-        </span>
-        <div className="nw-link-style-controls">
-          <SelectMenu<PillShape>
-            value={style.shape as PillShape}
-            label={t('linkStyle.shapeFor', { group: name })}
-            options={SHAPES.map((s) => ({ value: s, label: t(`linkStyle.shape.${s}`) }))}
-            onChange={(shape) => onStyle({ shape })}
-          />
-          <SelectMenu<PillFill>
-            value={style.fill as PillFill}
-            label={t('linkStyle.fillFor', { group: name })}
-            options={FILLS.map((f) => ({ value: f, label: t(`linkStyle.fill.${f}`) }))}
-            onChange={(fill) => onStyle({ fill })}
-          />
-          <div className="nw-swatches" role="radiogroup" aria-label={t('linkStyle.colorFor', { group: name })}>
-            {PILL_COLORS.map((c) => {
-              const swatch = pillAppearance({ shape: 'pill', fill: 'solid', color: c }, mode);
-              return (
-                <button
-                  key={c}
-                  type="button"
-                  role="radio"
-                  aria-checked={style.color === c}
-                  aria-label={t(`color.${c}`)}
-                  title={t(`color.${c}`)}
-                  className="nw-swatch"
-                  style={{ background: styleObject(swatch.style)['--pill-solid'] }}
-                  onClick={() => onStyle({ color: c })}
-                >
-                  {style.color === c && <Check size={11} />}
-                </button>
-              );
-            })}
-          </div>
-          {onRemove && (
-            <button
-              type="button"
-              className="nw-icon-btn"
-              aria-label={t('linkStyle.remove', { group: name })}
-              title={t('linkStyle.remove', { group: name })}
-              onClick={onRemove}
-            >
-              <Trash2 size={14} />
-            </button>
-          )}
-        </div>
-      </div>
-    );
-  };
 
   return (
     <div className="nw-modal-backdrop" onClick={onClose}>
@@ -268,7 +196,6 @@ export function ThemeSettingsModal({
                 </label>
               </div>
             </div>
-            <p className="nw-setting-help">{t('settings.accentHelp')}</p>
 
             <LanguagePicker />
             <div className="nw-setting-row">
@@ -280,6 +207,33 @@ export function ThemeSettingsModal({
                 onChange={(v) => update('uiFont', v)}
               />
             </div>
+            {isDesktop && (
+              <div className="nw-setting-row nw-font-folder-row">
+                <span className="nw-setting-label">{t('settings.customFonts')}</span>
+                <div className="nw-path-row">
+                  <code className="nw-path" title={settings.fontFolder || undefined}>
+                    {settings.fontFolder || t('settings.fontFolderNone')}
+                  </code>
+                  <button type="button" className="nw-btn-ghost" onClick={onPickFontFolder}>
+                    <FolderOpen size={13} aria-hidden="true" /> {t('onboarding.browse')}
+                  </button>
+                  {settings.fontFolder && (
+                    <button type="button" className="nw-btn-ghost" onClick={onClearFontFolder}>
+                      {t('settings.fontFolderClear')}
+                    </button>
+                  )}
+                </div>
+                {settings.fontFolder && (
+                  <p className={`nw-vault-feedback ${fontScan === 'error' ? 'is-error' : ''}`} role="status">
+                    {fontScan === 'scanning'
+                      ? t('settings.fontScanning')
+                      : fontScan === 'error'
+                        ? t('settings.fontScanError')
+                        : count('settings.fontFound', fontFamilies.length)}
+                  </p>
+                )}
+              </div>
+            )}
             <div className="nw-setting-row is-range">
               <label htmlFor="settings-ui-zoom">
                 {t('settings.uiZoom')} <strong>{Math.round(settings.uiZoom * 100)}%</strong>
@@ -309,7 +263,11 @@ export function ThemeSettingsModal({
             </div>
             <div className="nw-setting-row is-range">
               <label htmlFor="settings-font-size">
-                {t('settings.fontSize')} <strong>{settings.fontSize}px</strong>
+                <span>
+                  {t('settings.fontSize')}
+                  <span className="nw-setting-hint">(Ctrl + / −)</span>
+                </span>
+                <strong>{settings.fontSize}px</strong>
               </label>
               <input
                 type="range"
@@ -317,10 +275,8 @@ export function ThemeSettingsModal({
                 min={FONT_SIZE_RANGE.min}
                 max={FONT_SIZE_RANGE.max}
                 value={settings.fontSize}
-                aria-describedby="settings-font-size-help"
                 onChange={(e) => update('fontSize', Number(e.target.value))}
               />
-              <p id="settings-font-size-help" className="nw-setting-help">{t('settings.fontSizeHelp')}</p>
             </div>
             <div className="nw-setting-row is-range">
               <label htmlFor="settings-line-width">
@@ -340,75 +296,33 @@ export function ThemeSettingsModal({
 
           <section className="nw-setting-section">
             <h3>{t('linkStyle.section')}</h3>
-            <p className="nw-setting-help">{t('linkStyle.help')}</p>
-            {styleRow('default', t('linkStyle.ungrouped'), settings.defaultLinkStyle, (patch) =>
-              update('defaultLinkStyle', { ...settings.defaultLinkStyle, ...patch })
-            )}
-            {settings.linkGroups.map((group, i) =>
-              styleRow(`group-${i}`, group.name, group, (patch) => setGroup(i, patch), () =>
-                update(
-                  'linkGroups',
-                  settings.linkGroups.filter((_, j) => j !== i)
-                )
-              )
-            )}
-            <form
-              className="nw-path-row"
-              onSubmit={(e) => {
-                e.preventDefault();
-                const name = newGroup.trim();
-                if (!name || settings.linkGroups.some((g) => g.name.toLowerCase() === name.toLowerCase())) return;
-                update('linkGroups', [...settings.linkGroups, { name, shape: 'pill', fill: 'soft', color: 'slate' }]);
-                setNewGroup('');
-              }}
-            >
-              <input
-                type="text"
-                className="nw-minimal-input"
-                value={newGroup}
-                placeholder={t('linkStyle.newGroup')}
-                aria-label={t('linkStyle.newGroup')}
-                onChange={(e) => setNewGroup(e.target.value)}
+            <LinkStyleRow
+              name={t('linkStyle.defaultSetting')}
+              style={settings.defaultLinkStyle}
+              mode={mode}
+              onChange={(patch) => update('defaultLinkStyle', { ...settings.defaultLinkStyle, ...patch })}
+            />
+            {settings.linkStyles.map((style, i) => (
+              <LinkStyleRow
+                key={style.name}
+                name={style.name}
+                style={style}
+                mode={mode}
+                onChange={(patch) =>
+                  update('linkStyles', settings.linkStyles.map((s, j) => (j === i ? { ...s, ...patch } : s)))
+                }
+                onRemove={() => update('linkStyles', settings.linkStyles.filter((_, j) => j !== i))}
               />
-              <button type="submit" className="nw-btn-ghost">
-                <Plus size={13} aria-hidden="true" /> {t('linkStyle.add')}
-              </button>
-            </form>
+            ))}
+            <NewStyleForm
+              styles={settings.linkStyles}
+              onCreate={(name) => update('linkStyles', [...settings.linkStyles, newStyleFor(name, settings.linkStyles)])}
+            />
           </section>
-
-          {isDesktop && (
-            <section className="nw-setting-section">
-              <h3>{t('settings.sectionFonts')}</h3>
-              <p className="nw-setting-help">{t('settings.fontFolderHelp')}</p>
-              <div className="nw-path-row">
-                <code className="nw-path" title={settings.fontFolder || undefined}>
-                  {settings.fontFolder || t('settings.fontFolderNone')}
-                </code>
-                <button type="button" className="nw-btn-ghost" onClick={onPickFontFolder}>
-                  <FolderOpen size={13} aria-hidden="true" /> {t('onboarding.browse')}
-                </button>
-                {settings.fontFolder && (
-                  <button type="button" className="nw-btn-ghost" onClick={onClearFontFolder}>
-                    {t('settings.fontFolderClear')}
-                  </button>
-                )}
-              </div>
-              {settings.fontFolder && (
-                <p className={`nw-vault-feedback ${fontScan === 'error' ? 'is-error' : ''}`} role="status">
-                  {fontScan === 'scanning'
-                    ? t('settings.fontScanning')
-                    : fontScan === 'error'
-                      ? t('settings.fontScanError')
-                      : count('settings.fontFound', fontFamilies.length)}
-                </p>
-              )}
-            </section>
-          )}
 
           {isDesktop && (
             <section className="nw-setting-section" ref={folderRef}>
               <h3>{t('onboarding.folder')}</h3>
-              <p className="nw-setting-help">{t('onboarding.folderHelp')}</p>
               <div className="nw-path-row">
                 <code className="nw-path" title={vaultPath}>{vaultPath}</code>
                 <button

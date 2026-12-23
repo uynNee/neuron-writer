@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { buildVaultIndex, createNoteObject, parseFrontmatterAndBody } from '../vaultIndexer';
 import { textStats } from '../textStats';
+import { migrateSettings } from '../../types/vault';
 import { editDistance, foldName, suggestTitle, summarizeNoteLinks } from '../linkGuard';
 import { lineTypeOf, markerLength, withLineType } from '../../editor/lineFormat';
 import { buildTheme, contrast, pillAppearance, PILL_COLORS, pillColors } from '../../styles/themeColors';
@@ -72,11 +73,28 @@ describe('Line formats (slash menu, line button, shortcuts)', () => {
   });
 });
 
-describe('Link groups in frontmatter', () => {
-  it('reads and writes the group of a note', () => {
-    const note = createNoteObject('Lan', 'Nhân vật.', { flow: 'context', group: 'Nhân vật' });
-    expect(note.content).toContain('group: Nhân vật');
-    expect(parseFrontmatterAndBody(note.content).frontmatter.group).toBe('Nhân vật');
+describe('Link styles in frontmatter (#4)', () => {
+  it('reads and writes the link style of a note', () => {
+    const note = createNoteObject('Lan', 'Nhân vật.', { flow: 'context', linkStyle: 'Nhân vật' });
+    expect(note.content).toContain('linkStyle: Nhân vật');
+    expect(note.content).not.toContain('group:');
+    expect(parseFrontmatterAndBody(note.content).frontmatter.linkStyle).toBe('Nhân vật');
+    expect(note.legacyFormat).toBeUndefined();
+  });
+
+  it('reads the old group key and marks the file for rewriting', () => {
+    const old = ['---', 'flow: context', 'group: Địa điểm', '---', '', 'Bến cảng.'].join('\n');
+    const note = createNoteObject('Cảng', old);
+    expect(note.legacyFormat).toBe(true);
+    expect(note.frontmatter.linkStyle).toBe('Địa điểm');
+    expect(note.content).toBe(old.replace('group:', 'linkStyle:'));
+  });
+
+  it('moves saved link groups in settings to link styles', () => {
+    const styles = [{ name: 'Nhân vật', shape: 'pill', fill: 'soft', color: 'violet' }];
+    const migrated = migrateSettings({ linkGroups: styles });
+    expect(migrated.linkStyles).toEqual(styles);
+    expect('linkGroups' in migrated).toBe(false);
   });
 });
 

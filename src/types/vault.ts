@@ -12,17 +12,54 @@ export type ThemeId = 'blush-minimal' | 'velvet-rose';
  */
 export type FontChoice = 'inter' | 'serif' | 'mono' | 'system' | `custom:${string}`;
 
+/** Another name for the person, place or idea a note is about. */
+export interface NoteAlias {
+  name: string;
+  /** Who uses this name (speaker names); empty when everyone does. */
+  by: string[];
+}
+
 export interface NoteFrontmatter {
   flow: WritingFlow;
   speakers: string[];
   tags: string[];
   summary?: string;
-  /** Link group (e.g. "Nhân vật", "Địa điểm"); decides how links to this note look. */
-  group?: string;
+  /**
+   * Link style (e.g. "Nhân vật", "Địa điểm"): how links to this note look. Saved as
+   * `linkStyle:`; files from before 1.1 say `group:` and are rewritten when opened.
+   */
+  linkStyle?: string;
+  /** Pinned notes stay at the top of the note list and Home. */
+  pinned?: boolean;
+  /**
+   * Dialogue only: the note each speaker stands for, when it is not the note with the same
+   * name (e.g. speaker "Lan" → note "Lan Chi"). Saved as `speakerNotes: [Lan=Lan Chi]`.
+   */
+  speakerNotes?: Record<string, string>;
+  /**
+   * Other names. Saved as `aliases: [chị Hai, cô Lan]`, which Obsidian reads too, plus
+   * `aliasBy: [chị Hai=Minh]` for names only some speakers use.
+   */
+  aliases?: NoteAlias[];
+  /**
+   * Frontmatter lines the app does not use (e.g. `cssclasses:`), exactly as they
+   * were in the file. Written back unchanged on every save.
+   */
+  extra?: string;
 }
 
+/** Order of the note list. */
+export type NoteSort = 'recent' | 'nameAsc' | 'nameDesc';
+
 export interface NoteFile {
-  id: string; // normalized lowercase key without .md
+  /** Set when the file uses an older frontmatter key; the app saves it in the new format. */
+  legacyFormat?: boolean;
+  /**
+   * Folder inside the notes folder, with "/" between levels ("" = top level). Notes at the
+   * top level keep their id (the title), so folders change nothing for existing notes.
+   */
+  folder: string;
+  id: string; // normalized lowercase "folder/title" (or just "title" at the top level)
   title: string; // display title without .md
   filename: string; // e.g., "Cuộc gặp trên sân thượng.md"
   body: string; // clean writing body ONLY (no raw YAML frontmatter shown to user)
@@ -100,6 +137,14 @@ export interface VaultIndex {
   tags: Map<string, Set<string>>;
   headingsByNote: Map<string, HeadingItem[]>;
   ghostTargets: Map<string, string>;
+  /**
+   * What a [[link]] text points to: "folder/title" and plain "title" → note id. With the
+   * same title in several folders, the plain title goes to the top-level note, else to the
+   * one with the shortest path.
+   */
+  linkTargets: Map<string, string>;
+  /** Other names that lead to exactly one note, and are no note's title: name → note id. */
+  aliasTargets: Map<string, string>;
 }
 
 export interface EditorSettings {
@@ -118,10 +163,10 @@ export interface EditorSettings {
   accentColor: string | null;
   /** Zoom of the whole window, 0.8–1.5. */
   uiZoom: number;
-  /** Look of links to notes without a group. */
+  /** Look of links to notes without a link style ("Default"). */
   defaultLinkStyle: PillStyle;
-  /** Link groups and their look; empty until first use (filled with localized presets). */
-  linkGroups: LinkGroup[];
+  /** Named link styles and their look; empty until first use (filled with localized presets). */
+  linkStyles: NamedLinkStyle[];
 }
 
 export type PillShape = 'pill' | 'rounded' | 'underline';
@@ -134,7 +179,7 @@ export interface PillStyle {
   color: string;
 }
 
-export interface LinkGroup extends PillStyle {
+export interface NamedLinkStyle extends PillStyle {
   name: string;
 }
 
@@ -152,12 +197,17 @@ export const DEFAULT_SETTINGS: EditorSettings = {
   accentColor: null,
   uiZoom: UI_ZOOM_RANGE.default,
   defaultLinkStyle: { shape: 'pill', fill: 'soft', color: 'accent' },
-  linkGroups: []
+  linkStyles: []
 };
 
-/** Reads saved settings, including the pre-0.3 `fontFamily: 'sans' | 'serif' | 'mono'` field. */
+/**
+ * Reads saved settings, including the pre-0.3 `fontFamily: 'sans' | 'serif' | 'mono'` field
+ * and the pre-1.1 `linkGroups` (now `linkStyles`).
+ */
 export function migrateSettings(raw: Record<string, unknown>): EditorSettings {
-  const next = { ...DEFAULT_SETTINGS, ...raw } as EditorSettings & { fontFamily?: string };
+  const next = { ...DEFAULT_SETTINGS, ...raw } as EditorSettings & { fontFamily?: string; linkGroups?: NamedLinkStyle[] };
+  if (raw.linkStyles === undefined && Array.isArray(raw.linkGroups)) next.linkStyles = raw.linkGroups as NamedLinkStyle[];
+  delete next.linkGroups;
   if (!raw.editorFont && typeof raw.fontFamily === 'string') {
     next.editorFont = raw.fontFamily === 'serif' || raw.fontFamily === 'mono' ? raw.fontFamily : 'inter';
   }

@@ -115,7 +115,6 @@ export function AboutSection({ onBeforeUpdate }: AboutSectionProps) {
           <FileText size={13} aria-hidden="true" /> {showLicense ? t('about.hideLicense') : t('about.showLicense')}
         </button>
       </div>
-      {desktop?.checkForUpdate && !result && <p className="nw-setting-help">{t('about.offlineHelp')}</p>}
 
       <div role="status" aria-live="polite" className="nw-about-status">
         {result?.status === 'latest' && (

@@ -1,5 +1,5 @@
 import type { NoteFile, VaultIndex } from '../types/vault';
-import { extractWikiLinks } from './vaultIndexer';
+import { extractWikiLinks, resolveNoteId } from './vaultIndexer';
 
 /** Lowercase, without Vietnamese tone marks or đ, with single spaces: "Lan  Chí" → "lan chi". */
 export function foldName(name: string): string {
@@ -66,17 +66,18 @@ export function summarizeNoteLinks(note: NoteFile, index: VaultIndex): NoteLinkS
   const titles = Array.from(index.notesById.values()).map((n) => n.title);
   const byTarget = new Map<string, NoteLinkSummary>();
   for (const link of extractWikiLinks(note.body)) {
-    let entry = byTarget.get(link.targetId);
+    const targetId = resolveNoteId(index, link.target) ?? link.targetId;
+    let entry = byTarget.get(targetId);
     if (!entry) {
-      const existing = index.notesById.get(link.targetId);
+      const existing = index.notesById.get(targetId);
       entry = {
-        targetId: link.targetId,
+        targetId,
         title: existing?.title ?? link.target,
         exists: Boolean(existing),
         ranges: [],
         suggestion: existing ? null : suggestTitle(link.target, titles)
       };
-      byTarget.set(link.targetId, entry);
+      byTarget.set(targetId, entry);
     }
     entry.ranges.push({ from: link.from, to: link.to });
   }

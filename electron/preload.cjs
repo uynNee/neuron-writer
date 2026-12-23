@@ -9,10 +9,13 @@ contextBridge.exposeInMainWorld('neuronDesktop', {
   setFolderPath: (customPath) => ipcRenderer.invoke('vault:setFolderPath', customPath),
   openFolder: () => ipcRenderer.invoke('vault:openFolder'),
   loadNotes: () => ipcRenderer.invoke('vault:loadNotes'),
-  saveNote: (filename, content, vaultPath) =>
-    ipcRenderer.invoke('vault:saveNote', { filename, content, vaultPath }),
-  deleteNote: (filename) => ipcRenderer.invoke('vault:deleteNote', filename),
-  trashNote: (filename) => ipcRenderer.invoke('vault:trashNote', filename),
+  saveNote: (filename, content, vaultPath, exclusive, folder) =>
+    ipcRenderer.invoke('vault:saveNote', { filename, content, vaultPath, exclusive, folder }),
+  deleteNote: (relPath) => ipcRenderer.invoke('vault:deleteNote', relPath),
+  trashNote: (relPath) => ipcRenderer.invoke('vault:trashNote', relPath),
+  listFolders: () => ipcRenderer.invoke('vault:listFolders'),
+  createFolder: (relPath) => ipcRenderer.invoke('vault:createFolder', relPath),
+  moveNote: (fromRel, toRel) => ipcRenderer.invoke('vault:moveNote', fromRel, toRel),
   pickFontFolder: (title) => ipcRenderer.invoke('fonts:pickFolder', title),
   scanFonts: (folder) => ipcRenderer.invoke('fonts:scan', folder),
   readFont: (file) => ipcRenderer.invoke('fonts:read', file),

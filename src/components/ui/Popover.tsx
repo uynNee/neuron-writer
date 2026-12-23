@@ -30,6 +30,8 @@ export function Popover({ anchor, label, align = 'start', className = '', onClos
     const onPointerDown = (event: PointerEvent) => {
       const target = event.target as Node;
       if (anchor?.contains(target) || panelRef.current?.contains(target)) return;
+      // A menu opened from inside the popover (e.g. a select) lives in its own portal.
+      if (target instanceof Element && target.closest('.nw-menu')) return;
       closeRef.current();
     };
     document.addEventListener('pointerdown', onPointerDown, true);

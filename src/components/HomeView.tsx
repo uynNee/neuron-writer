@@ -1,8 +1,11 @@
-import { useMemo } from 'react';
-import { BookOpen, FileText, MessageCircle, MessageSquarePlus, Plus, Search } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { BookOpen, FileText, MessageCircle, MessageSquarePlus, MoreHorizontal, Pin, Plus, Search } from 'lucide-react';
 import type { NoteFile, WritingFlow } from '../types/vault';
 import { plainText } from '../core/textStats';
+import { sortNotes } from '../core/noteList';
 import { useLanguage } from '../i18n/LanguageProvider';
+import { MenuButton, MenuPanel } from './ui/Menu';
+import type { MenuEntry } from './ui/Menu';
 import type { OpenMode } from './Sidebar';
 
 interface HomeViewProps {
@@ -10,7 +13,9 @@ interface HomeViewProps {
   onOpenNote: (noteId: string, mode: OpenMode) => void;
   onCreate: (flow: WritingFlow) => void;
   onSearch: () => void;
-  onOpenGuide: () => void;
+  onOpenExamples: () => void;
+  /** The same note actions as the note list (open, pin, rename, delete…). */
+  noteMenu: (note: NoteFile) => MenuEntry[];
 }
 
 /** "5 phút trước", "hôm qua", "3 ngày trước" — relative to now. */
@@ -26,9 +31,11 @@ export function formatRelativeTime(timestamp: number, locale: string, now = Date
 }
 
 /** Start page: find a note, create one, or continue where you left off. */
-export function HomeView({ notes, onOpenNote, onCreate, onSearch, onOpenGuide }: HomeViewProps) {
+export function HomeView({ notes, onOpenNote, onCreate, onSearch, onOpenExamples, noteMenu }: HomeViewProps) {
   const { t, locale } = useLanguage();
-  const recent = useMemo(() => [...notes].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 8), [notes]);
+  // Pinned notes first, then the most recently edited.
+  const recent = useMemo(() => sortNotes(notes, 'recent', locale).slice(0, 8), [notes, locale]);
+  const [contextMenu, setContextMenu] = useState<{ note: NoteFile; x: number; y: number } | null>(null);
 
   return (
     <div className="nw-home">
@@ -48,6 +55,9 @@ export function HomeView({ notes, onOpenNote, onCreate, onSearch, onOpenGuide }:
           <button type="button" className="nw-btn-ghost" onClick={() => onCreate('dialogue')}>
             <MessageSquarePlus size={14} aria-hidden="true" /> {t('create.dialogue')}
           </button>
+          <button type="button" className="nw-btn-ghost" onClick={onOpenExamples} title={t('onboarding.guideHelp')}>
+            <BookOpen size={14} aria-hidden="true" /> {t('home.examples')}
+          </button>
         </div>
 
         <section className="nw-home-section" aria-labelledby="home-recent">
@@ -62,23 +72,48 @@ export function HomeView({ notes, onOpenNote, onCreate, onSearch, onOpenGuide }:
                   .map((l) => l.trim())
                   .find(Boolean);
                 return (
-                  <li key={note.id}>
+                  <li
+                    key={note.id}
+                    className="nw-home-row"
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      setContextMenu({ note, x: e.clientX, y: e.clientY });
+                    }}
+                  >
                     <button
                       type="button"
                       className="nw-home-note"
-                      onClick={(e) => onOpenNote(note.id, e.ctrlKey || e.metaKey ? 'tab' : 'current')}
+                      onClick={(e) =>
+                        onOpenNote(note.id, e.shiftKey ? 'split' : e.ctrlKey || e.metaKey ? 'tab' : 'current')
+                      }
+                      onAuxClick={(e) => {
+                        if (e.button === 1) {
+                          e.preventDefault();
+                          onOpenNote(note.id, 'tab');
+                        }
+                      }}
                     >
                       <span className="nw-home-note-icon" aria-hidden="true">
                         {note.frontmatter.flow === 'dialogue' ? <MessageCircle size={15} /> : <FileText size={15} />}
                       </span>
                       <span className="nw-home-note-text">
-                        <span className="nw-home-note-title">{note.title}</span>
+                        <span className="nw-home-note-title">
+                          {note.frontmatter.pinned && <Pin size={12} aria-label={t('note.pinned')} />}
+                          {note.title}
+                        </span>
                         {firstLine && <span className="nw-home-note-snippet">{firstLine}</span>}
                       </span>
                       <time className="nw-home-note-time" dateTime={new Date(note.updatedAt).toISOString()}>
                         {formatRelativeTime(note.updatedAt, locale)}
                       </time>
                     </button>
+                    <MenuButton
+                      className="nw-note-row-more nw-home-more"
+                      label={t('note.menu', { title: note.title })}
+                      entries={noteMenu(note)}
+                    >
+                      <MoreHorizontal size={15} />
+                    </MenuButton>
                   </li>
                 );
               })}
@@ -86,9 +121,15 @@ export function HomeView({ notes, onOpenNote, onCreate, onSearch, onOpenGuide }:
           )}
         </section>
 
-        <button type="button" className="nw-text-btn nw-home-guide" onClick={onOpenGuide}>
-          <BookOpen size={14} aria-hidden="true" /> {t('onboarding.guide')}
-        </button>
+        {contextMenu && (
+          <MenuPanel
+            entries={noteMenu(contextMenu.note)}
+            anchor={{ x: contextMenu.x, y: contextMenu.y }}
+            label={t('note.menu', { title: contextMenu.note.title })}
+            onClose={() => setContextMenu(null)}
+          />
+        )}
+
       </div>
     </div>
   );

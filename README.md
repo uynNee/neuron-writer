@@ -25,7 +25,7 @@ Open **Settings → About & updates → Check for updates**. Neuron Writer only 
 
 ### Uninstalling
 
-Use **Settings → Apps → Installed apps → Neuron Writer → Uninstall**. This removes the program files and shortcuts only. Your notes folder and settings are never deleted.
+Use **Settings → Apps → Installed apps → Neuron Writer → Uninstall**. This removes the program files and shortcuts. Tick **Also delete app settings** to remove the app's settings as well. Your notes folder is never deleted.
 
 ## License
 

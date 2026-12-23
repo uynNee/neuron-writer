@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { createTranslator } from '../../i18n/messages';
 import vi from '../../i18n/vi.json';
 import en from '../../i18n/en.json';
-import { createStarterNote, getQuickStartNote } from '../../storage/vaultStorage';
+import { createStarterNote } from '../../storage/vaultStorage';
+import { exampleNotes } from '../../storage/examples';
+import { parseDialogueBody } from '../dialogueParser';
 import { buildVaultIndex } from '../vaultIndexer';
 
 const placeholders = (message: string) => [...new Set(message.match(/\{\w+\}/g))].sort();
@@ -26,12 +28,23 @@ describe('Vietnamese and English copy', () => {
     expect(english.t('links.title', { title: 'Hạ {count}' })).toBe('Links for “Hạ {count}”');
   });
 
-  it.each(['vi', 'en'] as const)('provides one editable guide with a card to try creating in %s', (locale) => {
+  it.each(['vi', 'en'] as const)('provides a linked example set with a picture in %s (#9)', (locale) => {
     const { t } = createTranslator(locale);
-    const guide = getQuickStartNote(locale);
-    expect(guide.frontmatter.flow).toBe('context');
-    expect(guide.body).toContain(t('flow.dialogue'));
-    expect(buildVaultIndex([guide]).ghostTargets.size).toBe(1);
+    const [draft, earlier, talk] = exampleNotes(locale, 'attachments/sign.svg');
+    const index = buildVaultIndex([draft, earlier, talk]);
+    // Every [[link]] in the set leads to a note of the set (speakers may get notes of their own).
+    const speakerIds = talk.frontmatter.speakers.map((sp) => sp.toLowerCase());
+    expect([...index.ghostTargets.keys()].filter((id) => !speakerIds.includes(id))).toEqual([]);
+    expect(index.forwardLinks.get(draft.id)!.map((l) => l.targetId).sort()).toEqual([earlier.id, talk.id].sort());
+    expect(earlier.body).toContain('](attachments/sign.svg)');
+    expect(draft.body).toMatch(/~~.+~~/);
+    expect(draft.body).toMatch(/==.+==/);
+    expect(draft.body).toContain('- [ ]');
+    expect(talk.frontmatter.flow).toBe('dialogue');
+    const turns = parseDialogueBody(talk.body, talk.frontmatter.speakers).turns.filter((x) => !x.isContextLine);
+    expect(new Set(turns.map((x) => x.speaker))).toEqual(new Set(talk.frontmatter.speakers));
+    expect(exampleNotes(locale, null)[1].body).not.toContain('![');
+    expect(t('home.examples')).toBeTruthy();
     expect(createStarterNote('Synthetic', 'dialogue', locale)).toMatchObject({
       body: '',
       frontmatter: { speakers: [t('dialogue.speakerA'), t('dialogue.speakerB')] }

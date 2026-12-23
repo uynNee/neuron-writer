@@ -1,4 +1,4 @@
-import { Range, StateEffect, StateField } from '@codemirror/state';
+import { EditorSelection, EditorState, Range, StateEffect, StateField } from '@codemirror/state';
 import {
   Decoration,
   DecorationSet,
@@ -8,8 +8,24 @@ import {
   WidgetType
 } from '@codemirror/view';
 import type { VaultIndex } from '../types/vault';
-import { normalizeNoteId } from '../core/vaultIndexer';
+import { normalizeNoteId, resolveNoteId } from '../core/vaultIndexer';
 import { markerLength } from './lineFormat';
+import { IMAGE_SIZES, imageMarkdown, openImageLightbox, parseImageAlt } from './imageTools';
+
+/** Words on the picture toolbar and lightbox, in the interface language. */
+export interface ImageLabels {
+  zoom: string;
+  small: string;
+  medium: string;
+  full: string;
+  caption: string;
+  captionPlaceholder: string;
+  remove: string;
+  close: string;
+  zoomIn: string;
+  zoomOut: string;
+  missing: string;
+}
 
 /** How a link to a note looks: CSS classes plus inline custom properties (pill colours). */
 export interface LinkAppearance {
@@ -27,6 +43,12 @@ export interface LivePreviewContextData {
   typoHint: (title: string) => string;
   /** Resolves an image path from the note (attachments/x.png) to a URL the page can show. */
   loadImage: (path: string) => Promise<string | null>;
+  /**
+   * Show the Markdown as written (Ctrl+/). Off by default: the symbols stay hidden while
+   * writing and only the formatting shows.
+   */
+  showSource: boolean;
+  imageLabels: ImageLabels;
 }
 
 export const updateLivePreviewContext = StateEffect.define<LivePreviewContextData>();
@@ -137,37 +159,161 @@ class RuleWidget extends WidgetType {
   }
 }
 
+/**
+ * A picture in the note. It always shows as a picture (never as ![…](…) text). Hover or
+ * select it for a small toolbar: zoom, size, caption and remove.
+ */
 class ImageWidget extends WidgetType {
   constructor(
     readonly src: string,
     readonly alt: string,
-    readonly load: (path: string) => Promise<string | null>
+    readonly load: (path: string) => Promise<string | null>,
+    readonly labels: ImageLabels
   ) {
     super();
   }
 
   eq(other: ImageWidget) {
-    return this.src === other.src && this.alt === other.alt;
+    return this.src === other.src && this.alt === other.alt && this.labels === other.labels;
   }
 
-  toDOM() {
-    const wrap = document.createElement('span');
-    wrap.className = 'cm-md-image';
+  /** The `![…](…)` this widget stands for, found again from its place in the document. */
+  private locate(view: EditorView, dom: HTMLElement): { from: number; to: number } | null {
+    const pos = view.posAtDOM(dom);
+    const line = view.state.doc.lineAt(pos);
+    const re = /!\[([^\]\n]*)\]\(([^)\n]+)\)/g;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(line.text)) !== null) {
+      const from = line.from + m.index;
+      if (from >= pos - 1 && from <= pos + 1) return { from, to: from + m[0].length };
+    }
+    return null;
+  }
+
+  private replaceWith(view: EditorView, dom: HTMLElement, text: string) {
+    const range = this.locate(view, dom);
+    if (!range) return;
+    let { from, to } = range;
+    if (!text) {
+      // Removing a picture that is alone on its line removes the line too.
+      const line = view.state.doc.lineAt(from);
+      if (line.text.trim() === view.state.sliceDoc(from, to)) {
+        from = line.from;
+        to = Math.min(view.state.doc.length, line.to + 1);
+      }
+    }
+    view.dispatch({ changes: { from, to, insert: text } });
+    view.focus();
+  }
+
+  toDOM(view: EditorView) {
+    const { caption, width } = parseImageAlt(this.alt);
+    const labels = this.labels;
+    const figure = document.createElement('span');
+    figure.className = 'cm-md-image';
+    figure.tabIndex = -1;
+
     const img = document.createElement('img');
-    img.alt = this.alt;
+    img.alt = caption;
     img.draggable = false;
-    wrap.appendChild(img);
+    if (width) img.style.width = `${width}px`;
+    figure.appendChild(img);
+
     const isRemote = /^(https?:|data:)/i.test(this.src);
     const resolve = isRemote ? Promise.resolve(this.src) : this.load(decodeURI(this.src));
     void resolve.then((url) => {
       if (url) img.src = url;
-      else wrap.classList.add('is-missing');
+      else {
+        figure.classList.add('is-missing');
+        figure.dataset.missing = labels.missing;
+      }
     });
-    return wrap;
+
+    const toolbar = document.createElement('span');
+    toolbar.className = 'cm-md-image-toolbar';
+    toolbar.setAttribute('role', 'toolbar');
+    const tool = (text: string, label: string, onClick: () => void, pressed?: boolean) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = text;
+      b.title = label;
+      b.setAttribute('aria-label', label);
+      if (pressed !== undefined) b.setAttribute('aria-pressed', String(pressed));
+      b.addEventListener('mousedown', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+      });
+      b.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        onClick();
+      });
+      toolbar.appendChild(b);
+    };
+    tool('⤢', labels.zoom, () => {
+      if (img.src) openImageLightbox(img.src, caption, labels);
+    });
+    for (const size of IMAGE_SIZES) {
+      tool(labels[size.key], labels[size.key], () =>
+        this.replaceWith(view, figure, imageMarkdown({ caption, width: size.width, src: this.src })),
+        size.width === width
+      );
+    }
+    tool('✎', labels.caption, () => editCaption());
+    tool('🗑', labels.remove, () => this.replaceWith(view, figure, ''));
+    figure.appendChild(toolbar);
+
+    const cap = document.createElement('span');
+    cap.className = 'cm-md-image-caption';
+    cap.textContent = caption;
+    figure.appendChild(cap);
+
+    const editCaption = () => {
+      const input = document.createElement('input');
+      input.type = 'text';
+      input.className = 'cm-md-image-caption-input';
+      input.value = caption;
+      input.placeholder = labels.captionPlaceholder;
+      input.setAttribute('aria-label', labels.caption);
+      let done = false;
+      const finish = (save: boolean) => {
+        if (done) return;
+        done = true;
+        if (save && input.value.trim() !== caption) {
+          this.replaceWith(view, figure, imageMarkdown({ caption: input.value, width, src: this.src }));
+        } else {
+          input.replaceWith(cap);
+          view.focus();
+        }
+      };
+      input.addEventListener('keydown', (e) => {
+        e.stopPropagation();
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          finish(true);
+        } else if (e.key === 'Escape') {
+          e.preventDefault();
+          finish(false);
+        }
+      });
+      input.addEventListener('blur', () => finish(true));
+      input.addEventListener('mousedown', (e) => e.stopPropagation());
+      cap.replaceWith(input);
+      input.focus();
+      input.select();
+    };
+
+    img.addEventListener('dblclick', (e) => {
+      e.preventDefault();
+      if (img.src) openImageLightbox(img.src, caption, labels);
+    });
+    return figure;
   }
 
-  ignoreEvent() {
-    return false;
+  ignoreEvent(event: Event) {
+    // Clicks on the toolbar and caption field are the widget's own; the rest select it.
+    const target = event.target as HTMLElement | null;
+    return Boolean(target?.closest('.cm-md-image-toolbar, .cm-md-image-caption-input'));
   }
 }
 
@@ -189,12 +335,15 @@ const INLINE_FORMATS: Array<[RegExp, number, string]> = [
 
 function buildDecorations(view: EditorView): DecorationSet {
   const ctx = view.state.field(livePreviewContextField, false);
+  // "Show Markdown" (Ctrl+/): the text exactly as written, no formatting.
+  if (ctx?.showSource) return Decoration.none;
   const doc = view.state.doc;
   const sel = view.state.selection.main;
-  // Raw Markdown is revealed only for the element the cursor touches, and only while
-  // the writer is in the editor. Everything else stays formatted.
+  // Markdown symbols stay hidden while writing. The one exception is a [[link]] being
+  // typed: while the cursor is inside it, it shows as text so the name can be finished.
   const focused = view.hasFocus;
-  const touches = (from: number, to: number) => focused && sel.from <= to && sel.to >= from;
+  const touches = (_from: number, _to: number) => false;
+  const typingInside = (from: number, to: number) => focused && sel.from > from && sel.to < to;
 
   const items: Item[] = [];
   const add = (from: number, to: number, deco: Decoration) => items.push({ from, to, deco });
@@ -245,8 +394,8 @@ function buildDecorations(view: EditorView): DecorationSet {
         const a = line.from + im.index;
         const b = a + im[0].length;
         taken.push([a, b]);
-        if (!touches(a, b) && ctx) {
-          add(a, b, Decoration.replace({ widget: new ImageWidget(im[2].trim(), im[1], ctx.loadImage) }));
+        if (ctx) {
+          add(a, b, Decoration.replace({ widget: new ImageWidget(im[2].trim(), im[1], ctx.loadImage, ctx.imageLabels) }));
         }
       }
 
@@ -258,7 +407,7 @@ function buildDecorations(view: EditorView): DecorationSet {
         const b = a + wm[0].length;
         if (!free(a, b)) continue;
         taken.push([a, b]);
-        if (touches(a, b)) continue;
+        if (typingInside(a, b)) continue;
         const inner = wm[1].trim();
         const pipeIdx = inner.indexOf('|');
         const targetPart = pipeIdx !== -1 ? inner.slice(0, pipeIdx).trim() : inner;
@@ -267,7 +416,7 @@ function buildDecorations(view: EditorView): DecorationSet {
         const target = hashIdx !== -1 ? targetPart.slice(0, hashIdx).trim() : targetPart;
         const linkHeading = hashIdx !== -1 ? targetPart.slice(hashIdx + 1).trim() : undefined;
         const displayText = alias || (linkHeading ? `${target} › ${linkHeading}` : target);
-        const targetId = normalizeNoteId(target);
+        const targetId = (ctx && resolveNoteId(ctx.vaultIndex, target)) ?? normalizeNoteId(target);
         const exists = ctx ? ctx.vaultIndex.notesById.has(targetId) : true;
         const suggestion = !exists ? ctx?.suggestions.get(targetId) : undefined;
         const base = ctx?.linkAppearance(targetId) ?? { className: 'cm-wikilink-pill', style: '' };
@@ -314,12 +463,42 @@ function buildDecorations(view: EditorView): DecorationSet {
   return Decoration.set(ranges, true);
 }
 
+/** Hidden symbols and pills are skipped as one unit by the cursor and by Backspace. */
+function replacedRanges(set: DecorationSet): DecorationSet {
+  const ranges: Range<Decoration>[] = [];
+  const iter = set.iter();
+  while (iter.value) {
+    const spec = iter.value.spec as { class?: string; attributes?: unknown };
+    if (!spec.class && !spec.attributes && iter.from < iter.to) ranges.push(iter.value.range(iter.from, iter.to));
+    iter.next();
+  }
+  return Decoration.set(ranges);
+}
+
+/**
+ * With symbols hidden, a cursor placed before a hidden "# " or "- " (e.g. with Home) jumps
+ * to the start of the text, so typing never lands in front of the symbol.
+ */
+export const skipHiddenLineMarkers = EditorState.transactionFilter.of((tr) => {
+  if (!tr.selection) return tr;
+  const ctx = tr.state.field(livePreviewContextField, false);
+  if (!ctx || ctx.showSource) return tr;
+  const main = tr.newSelection.main;
+  if (!main.empty) return tr;
+  const line = tr.newDoc.lineAt(main.head);
+  const len = markerLength(line.text);
+  if (len === 0 || main.head >= line.from + len) return tr;
+  return [tr, { selection: EditorSelection.cursor(line.from + len), sequential: true }];
+});
+
 export const livePreviewPlugin = ViewPlugin.fromClass(
   class {
     decorations: DecorationSet;
+    atomic: DecorationSet;
 
     constructor(view: EditorView) {
       this.decorations = buildDecorations(view);
+      this.atomic = replacedRanges(this.decorations);
     }
 
     update(update: ViewUpdate) {
@@ -334,10 +513,12 @@ export const livePreviewPlugin = ViewPlugin.fromClass(
         hasContextUpdate
       ) {
         this.decorations = buildDecorations(update.view);
+        this.atomic = replacedRanges(this.decorations);
       }
     }
   },
   {
-    decorations: (v) => v.decorations
+    decorations: (v) => v.decorations,
+    provide: (plugin) => EditorView.atomicRanges.of((view) => view.plugin(plugin)?.atomic ?? Decoration.none)
   }
 );

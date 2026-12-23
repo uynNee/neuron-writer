@@ -49,13 +49,26 @@ export function WordCountButton({ body, selection, extraRows = [] }: WordCountBu
         <Popover anchor={buttonRef.current} label={t('stats.title')} align="end" className="nw-stats" onClose={() => setOpen(false)}>
           <table>
             <thead>
-              <tr>
-                <th scope="col">
-                  <span className="nw-visually-hidden">{t('stats.title')}</span>
-                </th>
-                {selected && <th scope="col">{t('stats.selection')}</th>}
-                <th scope="col">{t('stats.note')}</th>
-              </tr>
+              {selected ? (
+                <tr>
+                  <th scope="col">
+                    <span className="nw-visually-hidden">{t('stats.title')}</span>
+                  </th>
+                  <th scope="col">{t('stats.selection')}</th>
+                  <th scope="col">{t('stats.note')}</th>
+                </tr>
+              ) : (
+                // With nothing selected there is one column of numbers: the heading names the
+                // whole table, so it sits on the left above the labels.
+                <tr>
+                  <th scope="col" className="is-title">
+                    {t('stats.note')}
+                  </th>
+                  <th scope="col">
+                    <span className="nw-visually-hidden">{t('stats.title')}</span>
+                  </th>
+                </tr>
+              )}
             </thead>
             <tbody>
               {ROWS.map(([key, label]) => (

@@ -5,8 +5,9 @@
 //   - Neuron-Writer-Setup-<version>-windows-x64.exe, with payload.zip, unins000.exe,
 //     LICENSE.txt and logo.png embedded as resources.
 // Both run without administrator rights and only touch the install folder, their own
-// shortcuts and their own HKCU uninstall entry. Notes folders and app settings
-// (%APPDATA%\Neuron Writer) are never read or removed.
+// shortcuts and their own HKCU uninstall entry. Notes folders are never removed. App
+// settings (%APPDATA%\Neuron Writer) are kept unless the user ticks the box in the
+// uninstaller (or runs it with --remove-data).
 
 using System;
 using System.Collections.Generic;
@@ -21,6 +22,7 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.ComTypes;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Win32;
@@ -79,6 +81,7 @@ namespace NeuronWriterSetup
         public bool Launch;
         public int WaitPid;
         public bool FromTemp;
+        public bool RemoveData;
         public string AppUserDataDir;
         public string Lang;
 
@@ -100,6 +103,7 @@ namespace NeuronWriterSetup
                     case "--no-start-menu": o.NoStartMenu = true; break;
                     case "--launch": o.Launch = true; break;
                     case "--from-temp": o.FromTemp = true; break;
+                    case "--remove-data": o.RemoveData = true; break;
                     case "--app-user-data-dir": o.AppUserDataDir = value; break;
                     case "--lang": o.Lang = value.ToLowerInvariant(); break;
                     case "--wait-pid":
@@ -157,15 +161,23 @@ namespace NeuronWriterSetup
         public static string AppRunning { get { return P("Neuron Writer đang mở. Hãy đóng ứng dụng rồi bấm Thử lại.", "Neuron Writer is open. Close it, then select Retry."); } }
         public static string DoneHeading { get { return P("Đã cài đặt Neuron Writer", "Neuron Writer is installed"); } }
         public static string UpdatedHeading { get { return P("Đã cập nhật Neuron Writer lên {0}", "Neuron Writer is updated to {0}"); } }
-        public static string DoneBody { get { return P("Bạn có thể gỡ cài đặt bất cứ lúc nào trong Cài đặt Windows → Ứng dụng. Ghi chú và cài đặt của bạn luôn được giữ nguyên.", "You can uninstall it anytime from Windows Settings → Apps. Your notes and settings are always kept."); } }
+        public static string DoneBody { get { return P("Bạn có thể gỡ cài đặt bất cứ lúc nào trong Cài đặt Windows → Ứng dụng. Ghi chú của bạn luôn được giữ nguyên.", "You can uninstall it anytime from Windows Settings → Apps. Your notes are always kept."); } }
         public static string Open { get { return P("Mở Neuron Writer", "Open Neuron Writer"); } }
         public static string Close { get { return P("Đóng", "Close"); } }
         public static string FailedHeading { get { return P("Chưa cài đặt xong", "Setup couldn't finish"); } }
         public static string FailedBody { get { return P("Không cài được Neuron Writer: {0}\n\nHãy đóng các chương trình đang dùng thư mục này rồi chạy lại bộ cài. Ghi chú của bạn không bị ảnh hưởng.", "Neuron Writer couldn't be installed: {0}\n\nClose any program using this folder, then run Setup again. Your notes aren't affected."); } }
 
         public static string UninstallTitle { get { return P("Gỡ cài đặt Neuron Writer", "Uninstall Neuron Writer"); } }
-        public static string UninstallConfirm { get { return P("Gỡ Neuron Writer khỏi máy?\n\nChương trình và lối tắt sẽ bị xóa. Thư mục ghi chú và cài đặt của bạn được giữ nguyên.", "Uninstall Neuron Writer?\n\nThe program and its shortcuts will be removed. Your notes folder and settings are kept."); } }
+        public static string UninstallHeading { get { return P("Gỡ Neuron Writer khỏi máy?", "Uninstall Neuron Writer?"); } }
+        public static string UninstallBody { get { return P("Chương trình và lối tắt sẽ bị xóa. Ghi chú của bạn được giữ nguyên.", "The program and its shortcuts will be removed. Your notes are kept."); } }
+        public static string UninstallNotesAt { get { return P("Thư mục ghi chú: {0}", "Notes folder: {0}"); } }
+        public static string UninstallData { get { return P("Xóa cả cài đặt của ứng dụng", "Also delete app settings"); } }
+        public static string UninstallDataHelp { get { return P("Gồm giao diện, phông chữ, kiểu liên kết và các tab đang mở. Không thể hoàn tác.", "Includes appearance, fonts, link styles and open tabs. This can't be undone."); } }
+        public static string UninstallButton { get { return P("Gỡ cài đặt", "Uninstall"); } }
         public static string UninstallDone { get { return P("Đã gỡ Neuron Writer. Ghi chú và cài đặt của bạn vẫn còn nguyên.", "Neuron Writer was uninstalled. Your notes and settings are still there."); } }
+        public static string UninstallDoneData { get { return P("Đã gỡ Neuron Writer và xóa cài đặt của ứng dụng. Ghi chú của bạn vẫn còn nguyên.", "Neuron Writer and its settings were removed. Your notes are still there."); } }
+        public static string DataHasNotes { get { return P("Chưa xóa cài đặt vì có ghi chú nằm trong “{0}”. Hãy chuyển ghi chú đi trước khi tự xóa thư mục này.", "Settings were kept because there are notes in “{0}”. Move them before deleting this folder yourself."); } }
+        public static string DataFailed { get { return P("Chưa xóa được hết cài đặt trong “{0}”. Hãy đóng mọi cửa sổ Neuron Writer rồi tự xóa thư mục này.", "Some settings in “{0}” couldn't be deleted. Close every Neuron Writer window, then delete the folder yourself."); } }
         public static string UninstallPartial { get { return P("Đã gỡ Neuron Writer, nhưng vài tệp đang được dùng nên chưa xóa được trong “{0}”. Bạn có thể xóa chúng sau.", "Neuron Writer was uninstalled, but some files in use couldn't be removed from “{0}”. You can delete them later."); } }
         public static string UninstallMissing { get { return P("Không tìm thấy danh sách tệp đã cài trong “{0}”, nên bộ gỡ chỉ xóa lối tắt và mục trong Ứng dụng. Bạn có thể tự xóa thư mục này nếu không còn cần.", "The list of installed files wasn't found in “{0}”, so only the shortcuts and the Apps entry were removed. You can delete this folder yourself if you no longer need it."); } }
     }
@@ -515,6 +527,63 @@ namespace NeuronWriterSetup
             return clean;
         }
 
+        public enum DataResult { Removed, HasNotes, Failed }
+
+        /// <summary>Settings folder of the app (Electron's userData), shared by every copy.</summary>
+        public static string DataDir
+        {
+            get
+            {
+#if TEST_HOOKS
+                // Test builds only: never let a test reach the real settings.
+                var test = Environment.GetEnvironmentVariable("NW_TEST_DATA_DIR");
+                if (string.IsNullOrEmpty(test)) throw new InvalidOperationException("NW_TEST_DATA_DIR");
+                return test;
+#else
+                return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), Product.Name);
+#endif
+            }
+        }
+
+        /// <summary>The notes folder saved in the app's settings, or null.</summary>
+        public static string NotesDir()
+        {
+            try
+            {
+                var json = File.ReadAllText(Path.Combine(DataDir, "neuron-writer-config.json"), Encoding.UTF8);
+                var m = Regex.Match(json, "\"vaultPath\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"");
+                return m.Success && m.Groups[1].Length > 0 ? Regex.Unescape(m.Groups[1].Value) : null;
+            }
+            catch { return null; }
+        }
+
+        /// <summary>
+        /// Deletes the app's settings folder. Leaves everything in place if any notes are in
+        /// there, or if another copy of the app is using it.
+        /// </summary>
+        public static DataResult RemoveData()
+        {
+            try
+            {
+                var dir = NormalizeDir(DataDir);
+                if (!Directory.Exists(dir)) return DataResult.Removed;
+                if ((File.GetAttributes(dir) & FileAttributes.ReparsePoint) != 0) return DataResult.Failed;
+                var notes = NotesDir();
+                if (notes != null && (NormalizeDir(notes) + "\\").StartsWith(dir + "\\", StringComparison.OrdinalIgnoreCase) &&
+                    Directory.Exists(notes)) return DataResult.HasNotes;
+                if (Directory.EnumerateFiles(dir, "*.md", SearchOption.AllDirectories).Any()) return DataResult.HasNotes;
+                var running = Process.GetProcessesByName(Product.ProcessName);
+                foreach (var p in running) p.Dispose();
+#if TEST_HOOKS
+                if (Environment.GetEnvironmentVariable("NW_TEST_IGNORE_RUNNING") == "1") running = new Process[0];
+#endif
+                if (running.Length > 0) return DataResult.Failed;
+                WithRetryShort(() => { if (Directory.Exists(dir)) Directory.Delete(dir, true); });
+                return DataResult.Removed;
+            }
+            catch { return DataResult.Failed; }
+        }
+
         static void WithRetryShort(Action action)
         {
             for (int attempt = 0; ; attempt++)
@@ -692,7 +761,6 @@ namespace NeuronWriterSetup
             Text = text;
             Primary = primary;
             Font = Theme.Body;
-            Cursor = Cursors.Hand;
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
                      ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
             var size = TextRenderer.MeasureText(text, Theme.Body);
@@ -701,7 +769,7 @@ namespace NeuronWriterSetup
 
         protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
         protected override void OnMouseLeave(EventArgs e) { hover = false; Invalidate(); base.OnMouseLeave(e); }
-        protected override void OnEnabledChanged(EventArgs e) { Cursor = Enabled ? Cursors.Hand : Cursors.Default; base.OnEnabledChanged(e); }
+        protected override void OnEnabledChanged(EventArgs e) { Invalidate(); base.OnEnabledChanged(e); }
 
         protected override void OnPaint(PaintEventArgs e)
         {
@@ -1114,7 +1182,6 @@ namespace NeuronWriterSetup
                 Text = T.Accept,
                 AutoSize = true,
                 Location = new Point(0, Theme.S(248)),
-                Cursor = Cursors.Hand,
                 ForeColor = Theme.Text
             };
             acceptBox.CheckedChanged += (s, e) => nextButton.Enabled = acceptBox.Checked;
@@ -1174,8 +1241,8 @@ namespace NeuronWriterSetup
             };
 
             AddLabel(page, T.ShortcutsLabel, Theme.Body, Theme.Text, Theme.S(198));
-            startMenuBox = new CheckBox { Text = T.StartMenu, AutoSize = true, Checked = true, Location = new Point(0, Theme.S(224)), Cursor = Cursors.Hand };
-            desktopBox = new CheckBox { Text = T.Desktop, AutoSize = true, Location = new Point(0, Theme.S(252)), Cursor = Cursors.Hand };
+            startMenuBox = new CheckBox { Text = T.StartMenu, AutoSize = true, Checked = true, Location = new Point(0, Theme.S(224)) };
+            desktopBox = new CheckBox { Text = T.Desktop, AutoSize = true, Location = new Point(0, Theme.S(252)) };
             page.Controls.Add(startMenuBox);
             page.Controls.Add(desktopBox);
             pathBox.KeyDown += (s, e) =>
@@ -1367,6 +1434,74 @@ namespace NeuronWriterSetup
     }
 #endif
 
+#if UNINSTALLER
+    /// <summary>Asks before uninstalling, with the choice to delete the app's settings too.</summary>
+    class UninstallForm : Form
+    {
+        readonly CheckBox dataBox;
+        public bool RemoveData { get { return dataBox.Checked; } }
+
+        public UninstallForm()
+        {
+            using (var g = CreateGraphics()) Theme.Scale = g.DpiX / 96f;
+            Text = T.UninstallTitle;
+            Font = Theme.Body;
+            BackColor = Theme.Canvas;
+            ForeColor = Theme.Text;
+            FormBorderStyle = FormBorderStyle.FixedDialog;
+            MaximizeBox = false;
+            MinimizeBox = false;
+            StartPosition = FormStartPosition.CenterScreen;
+            AutoScaleMode = AutoScaleMode.None;
+            try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
+
+            int left = Theme.S(28), width = Theme.S(444), y = Theme.S(24);
+            y = AddText(T.UninstallHeading, Theme.Heading, Theme.Text, left, y, width) + Theme.S(8);
+            y = AddText(T.UninstallBody, Theme.Body, Theme.Text, left, y, width) + Theme.S(4);
+            var notes = Engine.NotesDir();
+            if (notes != null) y = AddText(string.Format(T.UninstallNotesAt, FitPath(notes, T.UninstallNotesAt, width)), Theme.Small, Theme.TextSecondary, left, y, width) + Theme.S(4);
+            y += Theme.S(14);
+            dataBox = new CheckBox { Text = T.UninstallData, AutoSize = true, Location = new Point(left, y) };
+            Controls.Add(dataBox);
+            y += dataBox.PreferredSize.Height + Theme.S(2);
+            y = AddText(T.UninstallDataHelp, Theme.Small, Theme.TextSecondary, left + Theme.S(18), y, width - Theme.S(18)) + Theme.S(24);
+
+            var ok = new PillButton(T.UninstallButton, true) { DialogResult = DialogResult.OK };
+            var cancel = new PillButton(T.Cancel, false) { DialogResult = DialogResult.Cancel };
+            ok.Location = new Point(left + width - ok.Width, y);
+            cancel.Location = new Point(ok.Left - Theme.S(10) - cancel.Width, y);
+            Controls.Add(cancel);
+            Controls.Add(ok);
+            CancelButton = cancel;
+            ClientSize = new Size(left + width + Theme.S(28), y + ok.Height + Theme.S(20));
+            // Enter and Space act on Cancel until the user moves to another control.
+            Shown += (s, e) => cancel.Focus();
+        }
+
+        /// <summary>Drops leading folders ("…\Truyện\Ghi chú") until the line fits; the end tells folders apart.</summary>
+        static string FitPath(string path, string format, int width)
+        {
+            var text = path;
+            while (TextRenderer.MeasureText(string.Format(format, text), Theme.Small).Width > width)
+            {
+                var cut = text.IndexOf('\\', text.StartsWith("…") ? 2 : 0);
+                if (cut < 0 || cut == text.Length - 1) break;
+                text = "…" + text.Substring(cut);
+            }
+            return text;
+        }
+
+        int AddText(string text, Font font, Color color, int x, int y, int width)
+        {
+            var label = new Label { Text = text, Font = font, ForeColor = color, UseMnemonic = false, Location = new Point(x, y) };
+            label.Size = new Size(width, TextRenderer.MeasureText(text, font, new Size(width, 0),
+                TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix).Height + Theme.S(2));
+            Controls.Add(label);
+            return label.Bottom;
+        }
+    }
+#endif
+
     static class Program
     {
         [STAThread]
@@ -1412,17 +1547,20 @@ namespace NeuronWriterSetup
 
             if (!options.FromTemp)
             {
-                if (!options.Silent &&
-                    MessageBox.Show(T.UninstallConfirm, T.UninstallTitle, MessageBoxButtons.YesNo,
-                        MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+                if (!options.Silent)
                 {
-                    return 1;
+                    using (var form = new UninstallForm())
+                    {
+                        if (form.ShowDialog() != DialogResult.OK) return 1;
+                        options.RemoveData = form.RemoveData;
+                    }
                 }
                 // Run from a temporary copy so this file can be removed too.
                 var temp = Path.Combine(Path.GetTempPath(), "nw-uninstall-" + Guid.NewGuid().ToString("N") + ".exe");
                 File.Copy(self, temp);
                 // A silent run waits for the copy instead, so the copy must not wait for it.
                 var args = "--from-temp --lang=" + (T.Vi ? "vi" : "en") + " --dir=\"" + dir + "\"" +
+                           (options.RemoveData ? " --remove-data" : "") +
                            (options.Silent ? " --silent" : " --wait-pid=" + Process.GetCurrentProcess().Id);
                 var child = Process.Start(new ProcessStartInfo(temp, args) { UseShellExecute = false });
                 if (options.Silent) { child.WaitForExit(); return child.ExitCode; }
@@ -1442,14 +1580,18 @@ namespace NeuronWriterSetup
             }
             bool hadManifest;
             var clean = Engine.Uninstall(dir, out hadManifest);
+            var data = options.RemoveData ? Engine.RemoveData() : Engine.DataResult.Removed;
             if (!options.Silent)
             {
                 var message = !hadManifest ? string.Format(T.UninstallMissing, dir)
-                    : clean ? T.UninstallDone : string.Format(T.UninstallPartial, dir);
+                    : clean ? (options.RemoveData && data == Engine.DataResult.Removed ? T.UninstallDoneData : T.UninstallDone)
+                    : string.Format(T.UninstallPartial, dir);
+                if (data == Engine.DataResult.HasNotes) message += "\n\n" + string.Format(T.DataHasNotes, Engine.DataDir);
+                if (data == Engine.DataResult.Failed) message += "\n\n" + string.Format(T.DataFailed, Engine.DataDir);
                 MessageBox.Show(message, T.UninstallTitle, MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
             ScheduleSelfDelete(hadManifest ? dir : null);
-            return clean ? 0 : 4;
+            return clean && data == Engine.DataResult.Removed ? 0 : 4;
         }
 
         /// <summary>

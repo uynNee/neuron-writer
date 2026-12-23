@@ -9,13 +9,17 @@ import { Extension } from '@codemirror/state';
 import type { EditorView } from '@codemirror/view';
 import type { Locale, MessageKey, Translator } from '../i18n/messages';
 import type { VaultIndex } from '../types/vault';
-import { fuzzyScore, normalizeNoteId } from '../core/vaultIndexer';
+import { fuzzyScore, normalizeNoteId, resolveNoteId } from '../core/vaultIndexer';
 import { foldName } from '../core/linkGuard';
+import { linkCandidates, newNameFor } from '../core/aliases';
 import { withLineType } from './lineFormat';
+import { completeWikiLinkEdit } from './wikiLinkClose';
 import type { LineType } from './lineFormat';
 
 export interface AutocompleteSourceRefs {
   getVaultIndex: () => VaultIndex;
+  /** Asks which note `name` stands for; `done` gets the link text, or null when cancelled. */
+  onNameNote?: (name: string, done: (linkText: string | null) => void) => void;
 }
 
 interface SlashCommand {
@@ -24,6 +28,15 @@ interface SlashCommand {
   keywords: string;
   section: string;
   run: (view: EditorView, from: number, to: number) => void;
+}
+
+/** Puts a chosen name in the open [[ and closes the link with a space after it. */
+function applyLinkName(view: EditorView, from: number, to: number, name: string) {
+  const edit = completeWikiLinkEdit(view.state.doc.toString(), from, to, name);
+  view.dispatch({
+    changes: { from: edit.from, to: edit.to, insert: edit.insert },
+    selection: { anchor: edit.cursor }
+  });
 }
 
 export function createWikiAndSlashAutocomplete(
@@ -46,41 +59,34 @@ export function createWikiAndSlashAutocomplete(
     if (hashIdx !== -1) {
       const targetTitle = fullQuery.slice(0, hashIdx).trim();
       const headingQuery = fullQuery.slice(hashIdx + 1);
-      const headings = index.headingsByNote.get(normalizeNoteId(targetTitle)) || [];
+      const headings = index.headingsByNote.get(resolveNoteId(index, targetTitle) ?? normalizeNoteId(targetTitle)) || [];
       const options: Completion[] = headings
         .map((h) => ({
           label: `${targetTitle}#${h.text}`,
           displayLabel: `# ${h.text}`,
           detail: t('command.heading', { level: h.level }),
-          boost: fuzzyScore(headingQuery, h.text)
+          boost: fuzzyScore(headingQuery, h.text),
+          apply: (view: EditorView, _c: Completion, applyFrom: number, applyTo: number) =>
+            applyLinkName(view, applyFrom, applyTo, `${targetTitle}#${h.text}`)
         }))
         .filter((o) => !headingQuery || (o.boost ?? 0) > 0);
 
       return { from, options, validFor: /^[^[\]|]*$/ };
     }
 
-    const options: Completion[] = [];
-    for (const note of index.notesById.values()) {
-      const score = fuzzyScore(fullQuery, note.title);
-      if (fullQuery && score === 0) continue;
-
-      options.push({
-        label: note.title,
-        detail: t(`flow.${note.frontmatter.flow}`),
+    const options: Completion[] = linkCandidates(index, fullQuery.trim()).map(({ note, alias, linkText, score }) => {
+      const kind = t(`flow.${note.frontmatter.flow}`);
+      const usedBy = alias?.by.length ? t('alias.by', { names: alias.by.join(', ') }) : t('alias.kind');
+      return {
+        label: linkText,
+        displayLabel: alias ? `${alias.name} → ${note.title}` : note.title,
+        detail: alias ? usedBy : note.folder ? `${note.folder} · ${kind}` : kind,
         info: note.frontmatter.summary,
         boost: score,
-        apply(view, _completion, applyFrom, applyTo) {
-          const after = view.state.sliceDoc(applyTo, applyTo + 2);
-          const hasClosing = after === ']]';
-          const insertText = hasClosing ? note.title : `${note.title}]]`;
-          const cursorPos = applyFrom + note.title.length + 2;
-          view.dispatch({
-            changes: { from: applyFrom, to: applyTo, insert: insertText },
-            selection: { anchor: Math.min(cursorPos, view.state.doc.length + insertText.length) }
-          });
-        }
-      });
-    }
+        apply: (view: EditorView, _completion: Completion, applyFrom: number, applyTo: number) =>
+          applyLinkName(view, applyFrom, applyTo, linkText)
+      };
+    });
 
     for (const [, ghostTitle] of index.ghostTargets.entries()) {
       const score = fuzzyScore(fullQuery, ghostTitle);
@@ -88,15 +94,37 @@ export function createWikiAndSlashAutocomplete(
       options.push({
         label: ghostTitle,
         detail: t('links.missing'),
-        boost: score - 10
+        boost: score - 10,
+        apply: (view, _completion, applyFrom, applyTo) => applyLinkName(view, applyFrom, applyTo, ghostTitle)
       });
     }
 
-    return {
-      from,
-      options: options.sort((a, b) => (b.boost ?? 0) - (a.boost ?? 0)).slice(0, 7),
-      validFor: /^[^[\]|#]*$/
-    };
+    const shown = options.sort((a, b) => (b.boost ?? 0) - (a.boost ?? 0)).slice(0, 7);
+
+    // A new name: keep it as typed (first, so Enter still just closes the link), or say who it is.
+    const newName = newNameFor(index, fullQuery);
+    const { onNameNote } = refs;
+    if (newName && onNameNote) {
+      if (shown.length === 0) {
+        shown.push({
+          label: newName,
+          detail: t('links.missing'),
+          apply: (view, _completion, applyFrom, applyTo) => applyLinkName(view, applyFrom, applyTo, newName)
+        });
+      }
+      shown.push({
+        label: `${newName}|`,
+        displayLabel: t('alias.of', { name: newName }),
+        apply: (view, _completion, applyFrom, applyTo) =>
+          onNameNote(newName, (linkText) => {
+            if (linkText) applyLinkName(view, applyFrom, applyTo, linkText);
+            view.focus();
+          })
+      });
+    }
+
+    // Matching (tone marks, other names) is done here, so the list is asked for on every key.
+    return { from, options: shown, filter: false };
   };
 
   // ---- "/" quick commands -------------------------------------------------------------
