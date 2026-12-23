@@ -373,6 +373,195 @@ textarea {
   overflow: hidden;
 }
 
+/* The writing area: one or two notes, with the editing toolbar on one edge. */
+.nw-canvas {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.nw-canvas.is-bar-bottom {
+  flex-direction: column-reverse;
+}
+
+.nw-canvas.is-bar-left {
+  flex-direction: row;
+}
+
+.nw-canvas.is-bar-right {
+  flex-direction: row-reverse;
+}
+
+.nw-canvas-panes {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+}
+
+.nw-edit-bar {
+  flex: none;
+  align-self: center;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 0;
+  margin: 10px 12px 2px;
+  padding: 4px 6px;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-pill);
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-float);
+  font-family: var(--ui-font);
+}
+
+.nw-edit-bar.is-bottom {
+  margin: 2px 12px 10px;
+}
+
+.nw-edit-bar.is-left,
+.nw-edit-bar.is-right {
+  flex-direction: column;
+  padding: 6px 4px;
+}
+
+.nw-edit-bar.is-left {
+  margin: 12px 2px 12px 10px;
+}
+
+.nw-edit-bar.is-right {
+  margin: 12px 10px 12px 2px;
+}
+
+.nw-edit-bar.is-dragging {
+  z-index: 40;
+  opacity: 0.9;
+}
+
+.nw-edit-bar button {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text-primary);
+  font-size: var(--fs-sm);
+}
+
+.nw-edit-bar button.has-text {
+  width: 124px;
+  padding: 0 10px;
+}
+
+.nw-edit-bar button.has-text span {
+  flex: 1;
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nw-edit-bar button svg {
+  flex: none;
+}
+
+.nw-edit-bar button:hover,
+.nw-edit-bar button[aria-expanded='true'] {
+  background: var(--bg-pill);
+}
+
+.nw-edit-bar button[data-active] {
+  background: var(--bg-active);
+  color: var(--accent);
+}
+
+.nw-edit-bar button[aria-disabled='true'] {
+  background: transparent;
+  color: var(--text-muted);
+  opacity: 0.45;
+}
+
+.nw-edit-bar .nw-edit-bar-grip {
+  color: var(--text-muted);
+  touch-action: none;
+}
+
+.nw-edit-bar-line {
+  flex: none;
+  width: 1px;
+  height: 18px;
+  margin: 0 5px;
+  background: var(--border-hairline);
+}
+
+.nw-edit-bar.is-left .nw-edit-bar-line,
+.nw-edit-bar.is-right .nw-edit-bar-line {
+  width: 18px;
+  height: 1px;
+  margin: 5px 0;
+}
+
+/* Where the toolbar can be dropped. */
+.nw-edit-bar-zone {
+  position: absolute;
+  z-index: 30;
+  border: 1.5px dashed var(--border-focus);
+  border-radius: var(--radius-pill);
+  background: var(--accent-soft);
+  pointer-events: none;
+}
+
+.nw-edit-bar-zone.is-target {
+  border: 2px solid var(--accent);
+  background: var(--bg-active);
+}
+
+.nw-edit-bar-zone.is-top,
+.nw-edit-bar-zone.is-bottom {
+  left: 15%;
+  right: 15%;
+  height: 40px;
+}
+
+.nw-edit-bar-zone.is-left,
+.nw-edit-bar-zone.is-right {
+  top: 15%;
+  bottom: 15%;
+  width: 40px;
+}
+
+.nw-edit-bar-zone.is-top {
+  top: 10px;
+}
+
+.nw-edit-bar-zone.is-bottom {
+  bottom: 10px;
+}
+
+.nw-edit-bar-zone.is-left {
+  left: 10px;
+}
+
+.nw-edit-bar-zone.is-right {
+  right: 10px;
+}
+
+.nw-edit-bar-display {
+  width: 300px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+}
+
 .nw-sheet-pane {
   flex: 1;
   min-width: 0;
@@ -607,10 +796,6 @@ textarea {
   padding: 0 !important;
 }
 
-.nw-turn-input .cm-scroller {
-  line-height: inherit !important;
-}
-
 .nw-turn-input .cm-editor {
   color: inherit;
 }
@@ -672,6 +857,8 @@ textarea {
 
 .cm-scroller {
   font-family: var(--editor-font) !important;
+  /* CodeMirror sets its own 1.4 here, which hid the line spacing setting. */
+  line-height: inherit !important;
   overflow: visible !important;
 }
 

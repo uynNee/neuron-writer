@@ -5,11 +5,12 @@ import type { MessageKey } from '../i18n/messages';
 import { AboutSection } from './AboutSection';
 import { LanguagePicker } from './LanguagePicker';
 import { SelectMenu } from './ui/SelectMenu';
-import type { SelectOption } from './ui/SelectMenu';
-import type { EditorSettings, FontChoice, ThemeId } from '../types/vault';
+import type { EditorSettings, ThemeId } from '../types/vault';
 import { FONT_SIZE_RANGE, UI_ZOOM_RANGE } from '../types/vault';
 import type { FontFamilyOption } from '../fonts/fontManager';
 import { fontStack } from '../fonts/fontManager';
+import { editorFontOptions, withUserFonts } from '../fonts/fontOptions';
+import { LineHeightRow } from './EditBar';
 import type { FolderSelectionResult } from '../storage/vaultStorage';
 import { LinkStyleRow, NewStyleForm, newStyleFor } from './LinkStyleControls';
 
@@ -89,32 +90,15 @@ export function ThemeSettingsModal({
     }
   }, [initialSection]);
 
-  const customOptions: Array<SelectOption<FontChoice>> = fontFamilies.map((f) => ({
-    value: `custom:${f.family}` as FontChoice,
-    label: f.family,
-    style: { fontFamily: fontStack(`custom:${f.family}`) }
-  }));
-  const withFallback = (options: Array<SelectOption<FontChoice>>, value: FontChoice) =>
-    options.some((o) => o.value === value)
-      ? options
-      : [...options, { value, label: t('settings.fontMissing', { font: value.replace(/^custom:/, '') }) }];
-
-  const editorFontOptions = withFallback(
+  const editorFonts = editorFontOptions(fontFamilies, settings.editorFont, t);
+  const uiFontOptions = withUserFonts(
     [
       { value: 'inter', label: t('settings.fontInter'), style: { fontFamily: fontStack('inter') } },
-      { value: 'serif', label: t('settings.serif'), style: { fontFamily: fontStack('serif') } },
-      { value: 'mono', label: t('settings.mono'), style: { fontFamily: fontStack('mono') } },
-      ...customOptions
+      { value: 'system', label: t('settings.fontSystem'), style: { fontFamily: fontStack('system') } }
     ],
-    settings.editorFont
-  );
-  const uiFontOptions = withFallback(
-    [
-      { value: 'inter', label: t('settings.fontInter'), style: { fontFamily: fontStack('inter') } },
-      { value: 'system', label: t('settings.fontSystem'), style: { fontFamily: fontStack('system') } },
-      ...customOptions
-    ],
-    settings.uiFont
+    fontFamilies,
+    settings.uiFont,
+    t
   );
 
   const isPreset = ACCENTS.some((a) => a.value === settings.accentColor);
@@ -256,7 +240,7 @@ export function ThemeSettingsModal({
               <span className="nw-setting-label">{t('settings.editorFont')}</span>
               <SelectMenu
                 value={settings.editorFont}
-                options={editorFontOptions}
+                options={editorFonts}
                 label={t('settings.editorFont')}
                 onChange={(v) => update('editorFont', v)}
               />
@@ -278,6 +262,7 @@ export function ThemeSettingsModal({
                 onChange={(e) => update('fontSize', Number(e.target.value))}
               />
             </div>
+            <LineHeightRow id="settings-line-height" value={settings.lineHeight} onChange={(v) => update('lineHeight', v)} />
             <div className="nw-setting-row is-range">
               <label htmlFor="settings-line-width">
                 {t('settings.lineWidth')}{' '}

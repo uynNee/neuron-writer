@@ -14,6 +14,7 @@ import { fuzzyScore, normalizeNoteId, resolveNoteId } from '../core/vaultIndexer
 import { foldName } from '../core/linkGuard';
 import { isDefaultSpeakerName } from '../i18n/messages';
 import type { LinkOpenMode } from '../editor/CodeMirrorEditor';
+import type { BarCommand, BarPort } from '../editor/editBar';
 import { MenuButton, MenuPanel } from './ui/Menu';
 import { Popover } from './ui/Popover';
 import { headingLinks, knownLink, linkCandidates, newNameFor } from '../core/aliases';
@@ -61,6 +62,8 @@ interface DialogueComposerProps {
   onSpeakerNotesChange?: (next: Record<string, string>) => void;
   /** Asks which note a newly typed name stands for; `done` gets the link text or null. */
   onNameNote?: (name: string, done: (linkText: string | null) => void, speaker?: string) => void;
+  /** Connects this conversation to the editing toolbar. */
+  bar?: BarPort;
 }
 
 /** One row of the [[ list: a link to insert, or (without `linkText`) "another name for…". */
@@ -107,7 +110,8 @@ export function DialogueComposer({
   preview,
   onHoverWikiLink,
   onLinkContextMenu,
-  onChooseHeading
+  onChooseHeading,
+  bar
 }: DialogueComposerProps) {
   const { t } = useLanguage();
   const fallbackSpeakers = useMemo(
@@ -161,6 +165,8 @@ export function DialogueComposer({
   const undoStack = useRef<Snapshot[]>([]);
   const redoStack = useRef<Snapshot[]>([]);
   const lastTypingRef = useRef<{ turnId: string; at: number } | null>(null);
+  // The line that last had the cursor.
+  const usedTurnRef = useRef<string | null>(null);
   // After Escape, the next Tab leaves the composer instead of changing the speaker (B4).
   const escapeArmedRef = useRef(false);
 
@@ -673,6 +679,48 @@ export function DialogueComposer({
     });
   };
 
+  /** Buttons of the editing toolbar. They act on the line used last. */
+  const runBarCommand = (command: BarCommand) => {
+    if (command.type === 'undo') return restore(undoStack.current, redoStack.current);
+    if (command.type === 'redo') return restore(redoStack.current, undoStack.current);
+    const idx = Math.min(activeIndex, turns.length - 1);
+    const turn = turns[idx];
+    const el = turn && inputRefs.current.get(turn.id);
+    if (!turn || !el) return;
+    if (command.type === 'focus') return el.focus();
+    if (command.type !== 'link') return;
+    const from = usedTurnRef.current === turn.id ? el.selectionStart : turn.text.length;
+    const to = usedTurnRef.current === turn.id ? el.selectionEnd : from;
+    if (from === to) {
+      focusTurn(turn.id, from + 2);
+      handleTurnTextChange(idx, `${turn.text.slice(0, from)}[[]]${turn.text.slice(from)}`, from + 2);
+      return;
+    }
+    const range = linkableRange(turn.text, from, to);
+    const choice = { from, to, label: null, ...range, turnId: turn.id, left: 0, top: 0 };
+    if (range) setLinkChoice({ ...choice, x: command.x, y: command.y });
+    else unlinkSelection(choice);
+  };
+  const runBarRef = useRef(runBarCommand);
+  runBarRef.current = runBarCommand;
+  useEffect(() => {
+    bar?.handle((command) => runBarRef.current(command));
+    return () => bar?.publish(null);
+  }, [bar]);
+  useEffect(() => {
+    bar?.publish({
+      kind: 'dialogue',
+      canUndo: undoStack.current.length > 0,
+      canRedo: redoStack.current.length > 0,
+      line: 'paragraph',
+      bold: false,
+      italic: false,
+      highlight: false,
+      strike: false,
+      link: selected && selected.label === null ? 'unlink' : 'link'
+    });
+  });
+
   const isEmptyConversation = turns.length === 1 && !turns[0].text && !turns[0].cue;
 
   return (
@@ -970,7 +1018,10 @@ export function DialogueComposer({
                       onLinkContextMenu(target, x, y, rewrite, speaker && (speakerNote(speaker)?.title ?? speaker));
                     })
                   }
-                  onFocus={() => setActiveIndex(idx)}
+                  onFocus={() => {
+                    usedTurnRef.current = turn.id;
+                    setActiveIndex(idx);
+                  }}
                   onBlur={() => {
                     setWikiSuggest((s) => (s?.turnIndex === idx ? null : s));
                     setSelected((s) => (s?.turnId === turn.id ? null : s));

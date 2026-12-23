@@ -8,6 +8,8 @@ interface PopoverProps {
   anchor: HTMLElement | null;
   label: string;
   align?: 'start' | 'end';
+  /** Opens to one side of the anchor instead of below it. */
+  beside?: 'left' | 'right';
   className?: string;
   onClose: () => void;
   children: ReactNode;
@@ -17,8 +19,8 @@ interface PopoverProps {
  * A small non-modal panel next to a button (keyboard shortcuts, word counts).
  * Escape or a click outside closes it; focus goes back to the button.
  */
-export function Popover({ anchor, label, align = 'start', className = '', onClose, children }: PopoverProps) {
-  const { panelRef, style, ready } = useFloatingPosition(anchor, true, align);
+export function Popover({ anchor, label, align = 'start', beside, className = '', onClose, children }: PopoverProps) {
+  const { panelRef, style, ready } = useFloatingPosition(anchor, true, align, beside);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
 

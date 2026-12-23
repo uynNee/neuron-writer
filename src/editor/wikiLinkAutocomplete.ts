@@ -39,6 +39,23 @@ function applyLinkName(view: EditorView, from: number, to: number, name: string)
   });
 }
 
+/** Today and now, written the way the interface language writes them. */
+export function dateTexts(locale: string) {
+  const tag = locale === 'vi' ? 'vi-VN' : 'en-GB';
+  return {
+    dateText: () => new Intl.DateTimeFormat(tag, { day: '2-digit', month: '2-digit', year: 'numeric' }).format(new Date()),
+    timeText: () => new Intl.DateTimeFormat(tag, { hour: '2-digit', minute: '2-digit' }).format(new Date())
+  };
+}
+
+export function insertDivider(view: EditorView, from: number, to: number) {
+  const line = view.state.doc.lineAt(from);
+  const before = line.text.slice(0, from - line.from).trim();
+  // A rule needs a blank line above it, or Markdown reads "---" as a heading underline.
+  const insert = `${before ? '\n' : ''}\n---\n`;
+  view.dispatch({ changes: { from, to, insert }, selection: { anchor: from + insert.length } });
+}
+
 export function createWikiAndSlashAutocomplete(
   refs: AutocompleteSourceRefs,
   locale: Locale,
@@ -159,17 +176,7 @@ export function createWikiAndSlashAutocomplete(
     }
   });
 
-  const dateText = () =>
-    new Intl.DateTimeFormat(locale === 'vi' ? 'vi-VN' : 'en-GB', {
-      weekday: 'long',
-      day: '2-digit',
-      month: '2-digit',
-      year: 'numeric'
-    }).format(new Date());
-  const timeText = () =>
-    new Intl.DateTimeFormat(locale === 'vi' ? 'vi-VN' : 'en-GB', { hour: '2-digit', minute: '2-digit' }).format(
-      new Date()
-    );
+  const { dateText, timeText } = dateTexts(locale);
 
   const commands: SlashCommand[] = [
     lineCommand('h1', 'slash.h1', 'h1 heading de muc tieu de 1'),
@@ -183,13 +190,7 @@ export function createWikiAndSlashAutocomplete(
       label: t('slash.divider'),
       keywords: 'divider rule hr duong ke ngang',
       section: t('slash.sectionLine'),
-      run(view, from, to) {
-        const line = view.state.doc.lineAt(from);
-        const before = line.text.slice(0, from - line.from).trim();
-        // A rule needs a blank line above it, or Markdown reads "---" as a heading underline.
-        const insert = `${before ? '\n' : ''}\n---\n`;
-        view.dispatch({ changes: { from, to, insert }, selection: { anchor: from + insert.length } });
-      }
+      run: insertDivider
     },
     insertCommand('slash.date', 'date today ngay hom nay', dateText),
     insertCommand('slash.time', 'time now gio hien tai bay gio', timeText),

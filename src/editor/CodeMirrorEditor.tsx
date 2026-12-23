@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useImperativeHandle, useRef, useState, forwardRef } from 'react';
 import { Compartment, EditorSelection, EditorState, Prec } from '@codemirror/state';
-import { acceptCompletion, closeCompletion, completionStatus } from '@codemirror/autocomplete';
+import { acceptCompletion, closeCompletion, completionStatus, startCompletion } from '@codemirror/autocomplete';
 import { EditorView, keymap, placeholder } from '@codemirror/view';
-import { defaultKeymap, history, historyKeymap, indentLess, indentMore } from '@codemirror/commands';
+import { defaultKeymap, history, historyKeymap, indentLess, indentMore, redo, redoDepth, undo, undoDepth } from '@codemirror/commands';
 import { markdown } from '@codemirror/lang-markdown';
 import {
   Bold,
@@ -24,7 +24,7 @@ import type { ReactNode } from 'react';
 import { useLanguage } from '../i18n/LanguageProvider';
 import type { VaultIndex } from '../types/vault';
 import { createAutoPairExtension } from './autoPairExtension';
-import { createWikiAndSlashAutocomplete } from './wikiLinkAutocomplete';
+import { createWikiAndSlashAutocomplete, dateTexts, insertDivider } from './wikiLinkAutocomplete';
 import {
   livePreviewContextField,
   livePreviewPlugin,
@@ -35,6 +35,9 @@ import { markerLength } from './lineFormat';
 import type { LivePreviewContextData } from './livePreviewExtension';
 import { LINE_TYPES, lineTypeOf, withLineType } from './lineFormat';
 import type { LineType } from './lineFormat';
+import { hasFormat, toggleFormat } from './inlineFormat';
+import type { InlineFormat } from './inlineFormat';
+import type { BarCommand, BarPort } from './editBar';
 import { htmlToMarkdown } from './htmlToMarkdown';
 import { closeWikiLinkEdit, linkableRange, unlinkEdit, wrapSelectionEdit } from './wikiLinkClose';
 import { knownLink } from '../core/aliases';
@@ -94,6 +97,8 @@ interface CodeMirrorEditorProps {
   onLinkContextMenu?: (target: string, x: number, y: number, rewrite: LinkRewrite) => void;
   /** The selected text (for selection counts), or null when nothing is selected. */
   onSelectionText?: (text: string | null) => void;
+  /** Connects this editor to the editing toolbar. */
+  bar?: BarPort;
 }
 
 /**
@@ -102,7 +107,7 @@ interface CodeMirrorEditorProps {
  */
 const viewStateByNote = new Map<string, { anchor: number; head: number; scrollTop: number }>();
 
-const LINE_ICONS: Record<LineType, ReactNode> = {
+export const LINE_ICONS: Record<LineType, ReactNode> = {
   paragraph: <Pilcrow size={14} />,
   h1: <Heading1 size={14} />,
   h2: <Heading2 size={14} />,
@@ -113,7 +118,7 @@ const LINE_ICONS: Record<LineType, ReactNode> = {
   quote: <Quote size={14} />
 };
 
-const LINE_SHORTCUTS: Partial<Record<LineType, string>> = {
+export const LINE_SHORTCUTS: Partial<Record<LineType, string>> = {
   paragraph: 'Ctrl+Alt+0',
   h1: 'Ctrl+Alt+1',
   h2: 'Ctrl+Alt+2',
@@ -222,12 +227,26 @@ function toggleWrap(view: EditorView, open: string, close = open) {
   view.focus();
 }
 
+/** The lines the selection touches. */
+function selectedLines(view: EditorView) {
+  const { from, to } = view.state.selection.main;
+  const { doc } = view.state;
+  const first = doc.lineAt(from).number;
+  return Array.from({ length: doc.lineAt(to).number - first + 1 }, (_, i) => doc.line(first + i));
+}
+
+/** Bold, italic, highlight or strikethrough for the selection, the word, or what is typed next. */
+function applyFormat(view: EditorView, format: InlineFormat): boolean {
+  const { from, to } = view.state.selection.main;
+  const edit = toggleFormat(selectedLines(view), from, to, format);
+  if (edit) view.dispatch({ changes: edit.changes, selection: EditorSelection.range(edit.anchor, edit.head), scrollIntoView: true });
+  view.focus();
+  return true;
+}
+
 /** Sets the block format of every selected line; applying the same format again clears it. */
 function setLineType(view: EditorView, type: LineType) {
-  const { from, to } = view.state.selection.main;
-  const first = view.state.doc.lineAt(from).number;
-  const last = view.state.doc.lineAt(to).number;
-  const lines = Array.from({ length: last - first + 1 }, (_, i) => view.state.doc.line(first + i));
+  const lines = selectedLines(view);
   const target = type !== 'paragraph' && lines.every((l) => lineTypeOf(l.text) === type) ? 'paragraph' : type;
   const changes = lines.map((l) => ({ from: l.from, to: l.to, insert: withLineType(l.text, target) }));
   const lastLine = lines[lines.length - 1];
@@ -275,7 +294,8 @@ export const CodeMirrorEditor = forwardRef<CodeMirrorEditorHandle, CodeMirrorEdi
       onLinkContextMenu,
       onNameNote,
       onChooseHeading,
-      onSelectionText
+      onSelectionText,
+      bar
     },
     ref
   ) {
@@ -294,8 +314,9 @@ export const CodeMirrorEditor = forwardRef<CodeMirrorEditorHandle, CodeMirrorEdi
     const lineTopRef = useRef(0);
     if (lineHandle) lineTopRef.current = lineHandle.top;
 
-    const latestRefs = useRef({ vaultIndex, preview, saveImage, onChange, onOpenWikiLink, onHoverWikiLink, onLinkContextMenu, onNameNote, onSelectionText });
-    latestRefs.current = { vaultIndex, preview, saveImage, onChange, onOpenWikiLink, onHoverWikiLink, onLinkContextMenu, onNameNote, onSelectionText };
+    const latestRefs = useRef({ vaultIndex, preview, saveImage, onChange, onOpenWikiLink, onHoverWikiLink, onLinkContextMenu, onNameNote, onSelectionText, bar });
+    latestRefs.current = { vaultIndex, preview, saveImage, onChange, onOpenWikiLink, onHoverWikiLink, onLinkContextMenu, onNameNote, onSelectionText, bar };
+    const insertImagesRef = useRef<((view: EditorView, files: File[], pos: number) => Promise<void>) | null>(null);
 
     useImperativeHandle(ref, () => ({
       scrollToLine(lineNumber: number) {
@@ -333,6 +354,33 @@ export const CodeMirrorEditor = forwardRef<CodeMirrorEditorHandle, CodeMirrorEdi
         viewRef.current?.focus();
       }
     }));
+
+    /** Tells the editing toolbar what is under the cursor. */
+    const publishBar = useCallback((view: EditorView) => {
+      const port = latestRefs.current.bar;
+      if (!port) return;
+      const { from, to, head } = view.state.selection.main;
+      const lines = selectedLines(view);
+      const has = (format: InlineFormat) => hasFormat(lines, from, to, format);
+      const text = from === to ? '' : view.state.doc.toString();
+      const link =
+        from === to || linkableRange(text, from, to)
+          ? 'link'
+          : !latestRefs.current.preview.showSource && unlinkEdit(text, from, to)
+            ? 'unlink'
+            : null;
+      port.publish({
+        kind: 'note',
+        canUndo: undoDepth(view.state) > 0,
+        canRedo: redoDepth(view.state) > 0,
+        line: lineTypeOf(view.state.doc.lineAt(head).text),
+        bold: has('bold'),
+        italic: has('italic'),
+        highlight: has('highlight'),
+        strike: has('strike'),
+        link
+      });
+    }, []);
 
     // Selection toolbar, line-format button and selection counts follow the cursor.
     const followSelection = useCallback((view: EditorView) => {
@@ -376,6 +424,8 @@ export const CodeMirrorEditor = forwardRef<CodeMirrorEditorHandle, CodeMirrorEdi
         const insert = onOwnLines(view, pos, pos, paths.join('\n'));
         view.dispatch({ changes: { from: pos, insert }, selection: { anchor: pos + insert.length } });
       };
+
+      insertImagesRef.current = insertImages;
 
       const linkMouse = linkMouseEvents(() => latestRefs.current);
       const domEvents = EditorView.domEventHandlers({
@@ -437,19 +487,15 @@ export const CodeMirrorEditor = forwardRef<CodeMirrorEditorHandle, CodeMirrorEdi
         },
         {
           key: 'Mod-b',
-          run(view) {
-            if (view.state.selection.main.empty) return false;
-            toggleWrap(view, '**');
-            return true;
-          }
+          run: (view) => applyFormat(view, 'bold')
         },
         {
           key: 'Mod-i',
-          run(view) {
-            if (view.state.selection.main.empty) return false;
-            toggleWrap(view, '*');
-            return true;
-          }
+          run: (view) => applyFormat(view, 'italic')
+        },
+        {
+          key: 'Mod-Shift-x',
+          run: (view) => applyFormat(view, 'strike')
         },
         { key: 'Mod-Alt-0', run: lineKey('paragraph') },
         { key: 'Mod-Alt-1', run: lineKey('h1') },
@@ -483,6 +529,7 @@ export const CodeMirrorEditor = forwardRef<CodeMirrorEditorHandle, CodeMirrorEdi
           domEvents,
           EditorView.updateListener.of((update) => {
             if (update.docChanged) latestRefs.current.onChange(update.state.doc.toString());
+            if (update.docChanged || update.selectionSet) publishBar(update.view);
             if (update.selectionSet || update.focusChanged || update.docChanged || update.geometryChanged) {
               followSelection(update.view);
             }
@@ -499,6 +546,7 @@ export const CodeMirrorEditor = forwardRef<CodeMirrorEditorHandle, CodeMirrorEdi
       });
 
       viewRef.current = view;
+      publishBar(view);
       // The note pane (not CodeMirror) is the scroll container.
       const scroller = () => view.dom.closest<HTMLElement>('.nw-sheet-pane');
       if (saved) {
@@ -518,6 +566,7 @@ export const CodeMirrorEditor = forwardRef<CodeMirrorEditorHandle, CodeMirrorEdi
         setToolbar(null);
         setLineHandle(null);
         latestRefs.current.onSelectionText?.(null);
+        latestRefs.current.bar?.publish(null);
       };
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [noteId]);
@@ -590,7 +639,7 @@ export const CodeMirrorEditor = forwardRef<CodeMirrorEditorHandle, CodeMirrorEdi
     };
 
     /** The link button: undo a link around the selection, or show what it can link to. */
-    const openLinkChoice = (view: EditorView) => {
+    const openLinkChoice = (view: EditorView, at?: { x: number; y: number }) => {
       const { from, to } = view.state.selection.main;
       if (view.state.sliceDoc(from - 2, from) === '[[' && view.state.sliceDoc(to, to + 2) === ']]') {
         toggleWrap(view, '[[', ']]');
@@ -598,7 +647,8 @@ export const CodeMirrorEditor = forwardRef<CodeMirrorEditorHandle, CodeMirrorEdi
       }
       const range = linkableRange(view.state.doc.toString(), from, to);
       const button = linkButtonRef.current?.getBoundingClientRect();
-      if (range && button) setLinkChoice({ ...range, x: button.left, y: button.bottom });
+      const place = at ?? (button && { x: button.left, y: button.bottom });
+      if (range && place) setLinkChoice({ ...range, ...place });
     };
 
     const applyLinkChoice = (choice: { from: number; to: number; label: string }, linkText: string) => {
@@ -622,6 +672,68 @@ export const CodeMirrorEditor = forwardRef<CodeMirrorEditorHandle, CodeMirrorEdi
       const sel = view?.state.selection.main;
       return view && sel && !preview.showSource ? unlinkEdit(view.state.doc.toString(), sel.from, sel.to) : null;
     };
+
+    const removeLinks = (view: EditorView) => {
+      const edit = unlinkSelection();
+      if (!edit) return;
+      view.dispatch({
+        changes: { from: edit.from, to: edit.to, insert: edit.insert },
+        selection: EditorSelection.range(edit.from, edit.cursor)
+      });
+      view.focus();
+    };
+
+    /** Buttons of the editing toolbar. */
+    const runBarCommand = (command: BarCommand) => {
+      const view = viewRef.current;
+      if (!view) return;
+      const { from, to, head } = view.state.selection.main;
+      const insert = (text: string) =>
+        view.dispatch({ changes: { from: head, insert: text }, selection: { anchor: head + text.length }, scrollIntoView: true });
+      const { dateText, timeText } = dateTexts(locale);
+      switch (command.type) {
+        case 'undo':
+          undo(view);
+          break;
+        case 'redo':
+          redo(view);
+          break;
+        case 'format':
+          applyFormat(view, command.format);
+          break;
+        case 'line':
+          setLineType(view, command.line);
+          break;
+        case 'date':
+          insert(dateText());
+          break;
+        case 'time':
+          insert(timeText());
+          break;
+        case 'dateTime':
+          insert(`${dateText()}, ${timeText()}`);
+          break;
+        case 'divider':
+          insertDivider(view, head, head);
+          break;
+        case 'images':
+          void insertImagesRef.current?.(view, command.files, head);
+          break;
+        case 'link':
+          if (from === to) {
+            view.dispatch({ changes: { from, insert: '[[]]' }, selection: { anchor: from + 2 } });
+            setTimeout(() => startCompletion(view), 0);
+          } else if (canLink()) {
+            openLinkChoice(view, command);
+            return;
+          } else removeLinks(view);
+          break;
+      }
+      view.focus();
+    };
+    const runBarRef = useRef(runBarCommand);
+    runBarRef.current = runBarCommand;
+    useEffect(() => bar?.handle((command) => runBarRef.current(command)), [bar]);
 
     const lineLabel = (type: LineType) => t(`line.${type}`);
 
@@ -678,13 +790,13 @@ export const CodeMirrorEditor = forwardRef<CodeMirrorEditorHandle, CodeMirrorEdi
             style={{ left: toolbar.x, top: toolbar.y }}
             onMouseDown={(e) => e.preventDefault()}
           >
-            <button type="button" title={t('format.bold')} aria-label={t('format.bold')} onMouseDown={run((v) => toggleWrap(v, '**'))}>
+            <button type="button" title={t('format.bold')} aria-label={t('format.bold')} onMouseDown={run((v) => applyFormat(v, 'bold'))}>
               <Bold size={14} />
             </button>
-            <button type="button" title={t('format.italic')} aria-label={t('format.italic')} onMouseDown={run((v) => toggleWrap(v, '*'))}>
+            <button type="button" title={t('format.italic')} aria-label={t('format.italic')} onMouseDown={run((v) => applyFormat(v, 'italic'))}>
               <Italic size={14} />
             </button>
-            <button type="button" title={t('format.highlight')} aria-label={t('format.highlight')} onMouseDown={run((v) => toggleWrap(v, '=='))}>
+            <button type="button" title={t('format.highlight')} aria-label={t('format.highlight')} onMouseDown={run((v) => applyFormat(v, 'highlight'))}>
               <Highlighter size={14} />
             </button>
             {canLink() && (
@@ -694,7 +806,7 @@ export const CodeMirrorEditor = forwardRef<CodeMirrorEditorHandle, CodeMirrorEdi
                 title={t('format.link')}
                 aria-label={t('format.link')}
                 aria-haspopup="menu"
-                onMouseDown={run(openLinkChoice)}
+                onMouseDown={run((v) => openLinkChoice(v))}
               >
                 <Link2 size={14} />
               </button>
@@ -704,15 +816,7 @@ export const CodeMirrorEditor = forwardRef<CodeMirrorEditorHandle, CodeMirrorEdi
                 type="button"
                 title={t('links.unlink')}
                 aria-label={t('links.unlink')}
-                onMouseDown={run((v) => {
-                  const edit = unlinkSelection();
-                  if (!edit) return;
-                  v.dispatch({
-                    changes: { from: edit.from, to: edit.to, insert: edit.insert },
-                    selection: EditorSelection.range(edit.from, edit.cursor)
-                  });
-                  v.focus();
-                })}
+                onMouseDown={run(removeLinks)}
               >
                 <Link2Off size={14} />
               </button>

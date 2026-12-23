@@ -56,6 +56,10 @@ import { TabBar } from './components/TabBar';
 import { ContextPanel } from './components/ContextPanel';
 import { HoverPreviewCard } from './components/HoverPreviewCard';
 import { QuickSwitcher } from './components/QuickSwitcher';
+import { EditBar } from './components/EditBar';
+import { BAR_SIDES, EditBarStore } from './editor/editBar';
+import type { BarSide } from './editor/editBar';
+import { editorFontOptions } from './fonts/fontOptions';
 import { ThemeSettingsModal } from './components/ThemeSettingsModal';
 import { GraphModal } from './components/GraphModal';
 import { HomeView } from './components/HomeView';
@@ -85,6 +89,7 @@ const SIDEBAR_WIDTH_KEY = 'neuron_writer_sidebar_width';
 const NOTE_SORT_KEY = 'neuron_writer_note_sort';
 const SHOW_MARKDOWN_KEY = 'neuron_writer_show_markdown';
 const SPLIT_RATIO_KEY = 'neuron_writer_split_ratio';
+const EDIT_BAR_KEY = 'neuron_writer_edit_bar';
 const SPLIT_RATIO = { min: 0.25, max: 0.75, default: 0.5 } as const;
 const clampSplit = (r: number) => Math.min(SPLIT_RATIO.max, Math.max(SPLIT_RATIO.min, r));
 const SIDEBAR_WIDTH = { min: 200, max: 420, default: 248 } as const;
@@ -190,6 +195,13 @@ export function App() {
   const [showMarkdown, setShowMarkdown] = useState(() => readStored(SHOW_MARKDOWN_KEY, false));
   // Share of the width the main note takes when another note is open beside it.
   const [splitRatio, setSplitRatio] = useState(() => clampSplit(readStored(SPLIT_RATIO_KEY, SPLIT_RATIO.default)));
+  const [editBar, setEditBar] = useState<{ side: BarSide; hidden: boolean }>(() => {
+    const stored = readStored<{ side?: BarSide; hidden?: boolean } | null>(EDIT_BAR_KEY, null);
+    return { side: BAR_SIDES.find((s) => s === stored?.side) ?? 'top', hidden: stored?.hidden === true };
+  });
+  const [barStore] = useState(() => new EditBarStore());
+  // The toolbar's font list has been opened, so previews need the user's fonts.
+  const [fontListUsed, setFontListUsed] = useState(false);
   const mainPaneRef = useRef<HTMLDivElement | null>(null);
   const splitPaneRef = useRef<HTMLDivElement | null>(null);
   // Text selected in the editor, for the word-count panel.
@@ -276,6 +288,7 @@ export function App() {
   useEffect(() => writeStored(NOTE_SORT_KEY, noteSort), [noteSort]);
   useEffect(() => writeStored(SHOW_MARKDOWN_KEY, showMarkdown), [showMarkdown]);
   useEffect(() => writeStored(SPLIT_RATIO_KEY, splitRatio), [splitRatio]);
+  useEffect(() => writeStored(EDIT_BAR_KEY, editBar), [editBar]);
 
   // Collapse the note list automatically on narrow windows, and bring it back when wide.
   useEffect(() => {
@@ -344,10 +357,10 @@ export function App() {
   useEffect(() => {
     const inUse = new Set([customFamilyOf(settings.editorFont), customFamilyOf(settings.uiFont)]);
     fontFamilies
-      .filter((f) => settingsSection !== null || inUse.has(f.family))
+      .filter((f) => settingsSection !== null || fontListUsed || inUse.has(f.family))
       .slice(0, 40)
       .forEach((f) => void loadFontFamily(f).catch(() => undefined));
-  }, [fontFamilies, settings.editorFont, settings.uiFont, settingsSection]);
+  }, [fontFamilies, settings.editorFont, settings.uiFont, settingsSection, fontListUsed]);
 
   // One autosave queue per notes folder: every write it makes is pinned to that folder,
   // so a retry can never land in a folder the user switched to afterwards.
@@ -1157,6 +1170,15 @@ export function App() {
     // Listen in the capture phase so app shortcuts win over editor key bindings
     // (CodeMirror binds Ctrl+Shift+\ to "go to matching bracket", which prose never needs).
     const onKeyDown = (e: KeyboardEvent) => {
+      // Alt+F10 goes to the editing toolbar, as in other editors.
+      if (e.altKey && e.key === 'F10') {
+        const button = document.querySelector<HTMLElement>('.nw-edit-bar [tabindex="0"]');
+        if (button) {
+          e.preventDefault();
+          button.focus();
+        }
+        return;
+      }
       const mod = e.ctrlKey || e.metaKey;
       if (!mod) return;
       const key = e.key.toLowerCase();
@@ -1393,6 +1415,12 @@ export function App() {
         checked: showMarkdown,
         onSelect: () => setShowMarkdown((v) => !v)
       },
+      {
+        id: 'edit-bar',
+        label: t('editBar.label'),
+        checked: !editBar.hidden,
+        onSelect: () => setEditBar((b) => ({ ...b, hidden: !b.hidden }))
+      },
       'separator',
       {
         id: 'delete',
@@ -1426,6 +1454,7 @@ export function App() {
           onHoverWikiLink={pane === 'main' ? setHoverInfo : undefined}
           onLinkContextMenu={(target, x, y, rewrite, speaker) => setLinkMenu({ target, x, y, rewrite, speaker })}
           onChooseHeading={(done) => setHeadingRequest({ done })}
+          bar={barStore.ports[pane]}
         />
       );
     }
@@ -1449,6 +1478,7 @@ export function App() {
         onChooseHeading={(done) => setHeadingRequest({ done })}
         onLinkContextMenu={(target, x, y, rewrite) => setLinkMenu({ target, x, y, rewrite })}
         onSelectionText={pane === 'main' ? setSelectionText : undefined}
+        bar={barStore.ports[pane]}
       />
     );
   };
@@ -1614,8 +1644,31 @@ export function App() {
           ) : (
             <>
               <div className="nw-workspace-panes">
+                <div className={`nw-canvas is-bar-${editBar.side}`}>
+                {!editBar.hidden && (
+                  <EditBar
+                    store={barStore}
+                    side={editBar.side}
+                    onSideChange={(side) => setEditBar((b) => ({ ...b, side }))}
+                    onHide={() => {
+                      setEditBar((b) => ({ ...b, hidden: true }));
+                      pushToast({
+                        key: 'edit-bar',
+                        message: t('editBar.hidden'),
+                        actionLabel: t('editBar.show'),
+                        onAction: () => setEditBar((b) => ({ ...b, hidden: false }))
+                      });
+                    }}
+                    settings={settings}
+                    onSettingsChange={(patch) => setSettings((s) => ({ ...s, ...patch }))}
+                    fontOptions={editorFontOptions(fontFamilies, settings.editorFont, t)}
+                    onDisplayOpen={() => setFontListUsed(true)}
+                  />
+                )}
+                <div className="nw-canvas-panes">
                 <div
                   className="nw-sheet-pane"
+                  onFocusCapture={() => barStore.activate('main')}
                   ref={mainPaneRef}
                   style={splitNote ? { flex: `${splitRatio} 1 0` } : undefined}
                 >
@@ -1713,6 +1766,7 @@ export function App() {
                 {splitNote && (
                   <div
                     className="nw-sheet-pane is-secondary"
+                    onFocusCapture={() => barStore.activate('split')}
                     ref={splitPaneRef}
                     style={{ flex: `${1 - splitRatio} 1 0` }}
                   >
@@ -1745,6 +1799,9 @@ export function App() {
                     </div>
                   </div>
                 )}
+
+                </div>
+                </div>
 
                 {showLinksPanel && (
                   <ContextPanel

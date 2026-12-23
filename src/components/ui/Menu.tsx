@@ -24,7 +24,8 @@ type Anchor = HTMLElement | { x: number; y: number };
 export function useFloatingPosition(
   anchor: Anchor | null,
   open: boolean,
-  align: 'start' | 'end' = 'start'
+  align: 'start' | 'end' = 'start',
+  beside?: 'left' | 'right'
 ) {
   const panelRef = useRef<HTMLDivElement | null>(null);
   const [style, setStyle] = useState<CSSProperties>({ visibility: 'hidden' });
@@ -39,11 +40,15 @@ export function useFloatingPosition(
     const margin = 8;
     let left = align === 'end' ? rect.right - panel.width : rect.left;
     let top = rect.bottom + 4;
+    if (beside) {
+      left = beside === 'right' ? rect.right + 10 : rect.left - panel.width - 10;
+      top = Math.min(rect.top, window.innerHeight - panel.height - margin);
+    }
     if (top + panel.height > window.innerHeight - margin) top = rect.top - panel.height - 4;
     left = Math.min(Math.max(margin, left), window.innerWidth - panel.width - margin);
     top = Math.max(margin, top);
     setStyle({ position: 'fixed', top, left });
-  }, [anchor, open, align]);
+  }, [anchor, open, align, beside]);
 
   // The panel is measured while hidden; it can only take focus once it is visible.
   return { panelRef, style, ready: style.visibility !== 'hidden' };
@@ -53,13 +58,15 @@ interface MenuPanelProps {
   entries: MenuEntry[];
   anchor: Anchor | null;
   align?: 'start' | 'end';
+  /** Opens to one side of the anchor instead of below it (for a vertical toolbar). */
+  beside?: 'left' | 'right';
   label: string;
   onClose: (returnFocus: boolean) => void;
 }
 
 /** A menu panel (role="menu") with arrow-key navigation. Rendered in a portal. */
-export function MenuPanel({ entries, anchor, align = 'start', label, onClose }: MenuPanelProps) {
-  const { panelRef, style, ready } = useFloatingPosition(anchor, true, align);
+export function MenuPanel({ entries, anchor, align = 'start', beside, label, onClose }: MenuPanelProps) {
+  const { panelRef, style, ready } = useFloatingPosition(anchor, true, align, beside);
   const items = entries.filter((e): e is MenuItem => e !== 'separator');
   const [activeIndex, setActiveIndex] = useState(() => items.findIndex((i) => !i.disabled));
   const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
